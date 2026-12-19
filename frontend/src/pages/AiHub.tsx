@@ -95,7 +95,7 @@ export default function AiHub() {
                     <a href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 font-semibold hover:text-emerald-700">
                       {r.title} <ExternalLink className="size-3.5" />
                     </a>
-                    <p className="text-xs text-slate-400">{r.source}</p>
+                    <p className="text-xs text-slate-500">{r.source}</p>
                     <p className="mt-1 line-clamp-2 text-sm text-slate-600">{r.snippet}</p>
                     <div className="mt-2 flex flex-wrap gap-2 text-xs">
                       {r.priceInr && <span className="chip bg-slate-100 text-slate-700">{formatPriceShort(r.priceInr)}</span>}

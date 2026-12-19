@@ -7,6 +7,7 @@ import { PropertyCard, PropertyCardSkeleton } from '../components/PropertyCard';
 import { useMeta, useProperties } from '../lib/queries';
 import { TYPE_LABELS, POPULAR_CITIES } from '../lib/format';
 import type { PropertyType } from '../lib/types';
+import { SITE_URL } from '../lib/api';
 
 const BUDGETS = [
   { label: 'Any budget', value: '' },
@@ -34,7 +35,7 @@ export default function Home() {
 
   return (
     <>
-      <Seo path="/" jsonLd={{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'NestQuest', potentialAction: { '@type': 'SearchAction', target: '/properties?location={location}', 'query-input': 'required name=location' } }} />
+      <Seo path="/" jsonLd={{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'NestQuest', potentialAction: { '@type': 'SearchAction', target: `${SITE_URL}/properties?location={location}`, 'query-input': 'required name=location' } }} />
 
       {/* Hero */}
       <section className="relative isolate overflow-hidden bg-slate-950">
@@ -52,16 +53,16 @@ export default function Home() {
           </motion.p>
 
           <motion.form {...fadeUp} transition={{ duration: 0.6, delay: 0.18 }} onSubmit={search} className="mt-10 grid max-w-4xl gap-2 rounded-2xl bg-white p-2 shadow-2xl shadow-emerald-950/40 sm:grid-cols-[1.4fr_1fr_1fr_auto]" role="search">
-            <label className="flex items-center gap-2 rounded-xl px-3 focus-within:bg-slate-50">
+            <label className="flex items-center gap-2 rounded-xl px-3 focus-within:bg-slate-50 focus-within:ring-2 focus-within:ring-emerald-600">
               <MapPin className="size-5 shrink-0 text-emerald-700" />
               <input className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-slate-400" placeholder="City, locality or PIN code" value={q.location} onChange={(e) => setQ({ ...q, location: e.target.value })} aria-label="Location" list="home-cities" />
               <datalist id="home-cities">{POPULAR_CITIES.map((c) => <option key={c} value={c} />)}</datalist>
             </label>
-            <select className="rounded-xl bg-transparent px-3 py-3 text-sm text-slate-700 outline-none hover:bg-slate-50" value={q.type} onChange={(e) => setQ({ ...q, type: e.target.value })} aria-label="Property type">
+            <select className="rounded-xl bg-transparent px-3 py-3 text-sm text-slate-700 outline-none hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-emerald-600" value={q.type} onChange={(e) => setQ({ ...q, type: e.target.value })} aria-label="Property type">
               <option value="">All property types</option>
               {Object.entries(TYPE_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
-            <select className="rounded-xl bg-transparent px-3 py-3 text-sm text-slate-700 outline-none hover:bg-slate-50" value={q.maxPrice} onChange={(e) => setQ({ ...q, maxPrice: e.target.value })} aria-label="Budget">
+            <select className="rounded-xl bg-transparent px-3 py-3 text-sm text-slate-700 outline-none hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-emerald-600" value={q.maxPrice} onChange={(e) => setQ({ ...q, maxPrice: e.target.value })} aria-label="Budget">
               {BUDGETS.map((b) => <option key={b.label} value={b.value}>{b.label}</option>)}
             </select>
             <button className="btn-primary px-6 py-3">

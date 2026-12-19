@@ -104,3 +104,45 @@ test('deleting a listing cancels its open viewings but keeps them readable', asy
   assert.equal(a.property.title, 'Soon to be removed');
   assert.equal(a.property.removed, true);
 });
+
+test('a replayed guest booking gets a fresh, working cancel token', async () => {
+  const key = `guest-replay-${Date.now()}`;
+  const body = { propertyId: property.id, name: 'Replay Rani', email: 'replay@example.com', scheduledAt: slot(6, 10, 0) };
+  const first = await request(ctx.app).post('/api/appointments/guest').set('Idempotency-Key', key).send(body).expect(201);
+  const again = await request(ctx.app).post('/api/appointments/guest').set('Idempotency-Key', key).send(body).expect(200);
+  assert.equal(again.body.appointment.id, first.body.appointment.id);
+  assert.ok(again.body.cancelToken);
+  await request(ctx.app).post(`/api/appointments/${first.body.appointment.id}/guest-lookup`).send({ token: again.body.cancelToken }).expect(200);
+});
+
+test('one email address can make at most 5 viewing requests a day (inbox-flood guard)', async () => {
+  const email = `flood${Date.now()}@example.com`;
+  for (let i = 0; i < 5; i += 1) {
+    const r = await request(ctx.app).post('/api/appointments/guest').send({ propertyId: property.id, name: 'Flood', email, scheduledAt: slot(7, 10 + i, 0) }).expect(201);
+    await request(ctx.app).post(`/api/appointments/${r.body.appointment.id}/guest-cancel`).send({ token: r.body.cancelToken }).expect(200);
+  }
+  const sixth = await request(ctx.app).post('/api/appointments/guest').send({ propertyId: property.id, name: 'Flood', email, scheduledAt: slot(8, 10, 0) }).expect(429);
+  assert.match(sixth.body.error, /last 24 hours/);
+});
+
+test('demo owners see masked visitor contact details', async () => {
+  const { User } = await import('../src/models/User.js');
+  const demoOwner = await registerUser(ctx.app);
+  const p = (await createProperty(ctx.app, demoOwner.token, { title: 'Masked contact listing' }).expect(201)).body.property;
+  await request(ctx.app).post('/api/appointments/guest').send({ propertyId: p.id, name: 'Private Priya', email: 'private.person@gmail.com', phone: '9876501234', scheduledAt: slot(9, 11, 0) }).expect(201);
+  await User.updateOne({ email: demoOwner.user.email }, { $set: { isDemo: true } });
+  const list = await request(ctx.app).get('/api/appointments/received').set(auth(demoOwner.token)).expect(200);
+  const a = list.body.items.find((x) => x.name === 'Private Priya');
+  assert.equal(a.email, 'pr•••@gmail.com');
+  assert.equal(a.phone, '98••••••34');
+  assert.equal(a.contactHidden, true);
+});
+
+test('dashboard snapshot follows the listing cover photo', async () => {
+  const p = (await createProperty(ctx.app, owner.token, { title: 'Cover photo follows' }, 2).expect(201)).body.property;
+  await request(ctx.app).post('/api/appointments').set(auth(buyer.token)).send({ propertyId: p.id, scheduledAt: slot(10, 10, 0) }).expect(201);
+  const upd = await request(ctx.app).patch(`/api/properties/${p.id}`).set(auth(owner.token)).field('removeImageIds', p.images[0].id).expect(200);
+  const { Appointment } = await import('../src/models/Appointment.js');
+  const a = await Appointment.findOne({ property: p.id }).lean();
+  assert.equal(a.propertySnapshot.image, upd.body.property.images[0].url);
+});

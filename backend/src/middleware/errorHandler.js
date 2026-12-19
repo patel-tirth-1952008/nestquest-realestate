@@ -33,6 +33,7 @@ export function errorHandler(err, req, res, _next) {
 
   if (status >= 500) console.error(`[error] ${req.method} ${req.originalUrl}`, err);
   const body = { error: message };
+  if (typeof err.code === 'string' && err.expose) body.code = err.code;
   if (details) body.details = details;
   if (!config.isProd && status >= 500) body.stack = err.stack;
   res.status(status).json(body);

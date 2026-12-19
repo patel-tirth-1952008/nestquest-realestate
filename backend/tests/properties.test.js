@@ -142,3 +142,78 @@ test('editing photos: remove one, add one, never exceed 4 or drop to 0', async (
   await request(ctx.app).patch(`/api/properties/${body.property.id}`).set(auth(owner.token)).field('removeImageIds', all.join(',')).expect(400);
   assert.equal(rest.length, 3);
 });
+
+test('Indian city aliases and "locality, city" searches', async () => {
+  await createProperty(ctx.app, owner.token, { title: 'Alias test flat in Whitefield', city: 'Bengaluru', locality: 'Whitefield', state: 'Karnataka', pincode: '560066' }).expect(201);
+  await createProperty(ctx.app, owner.token, { title: 'Alias test flat in Gurgaon', city: 'Gurgaon', locality: 'DLF Phase 2', state: 'Haryana', pincode: '122002' }).expect(201);
+  const total = async (query) => (await request(ctx.app).get('/api/properties').query(query).expect(200)).body.total;
+  assert.ok((await total({ location: 'bangalore' })) >= 1, 'Bangalore finds Bengaluru');
+  assert.ok((await total({ location: 'Whitefield, Bengaluru' })) >= 1);
+  assert.ok((await total({ location: 'flat in whitefield bangalore' })) >= 1);
+  assert.equal(await total({ location: 'whitefield mumbai' }), 0, 'every word must match');
+  assert.ok((await total({ city: 'Gurugram' })) >= 1, 'listing typed as Gurgaon is found as Gurugram');
+  assert.ok((await total({ city: 'bangalore' })) >= 1);
+});
+
+test('keyword search defaults to best match first', async () => {
+  await createProperty(ctx.app, owner.token, { title: 'Penthouse with jacuzzi terrace', description: 'Jacuzzi on a private terrace with a jacuzzi view of the city skyline.' }).expect(201);
+  await createProperty(ctx.app, owner.token, { title: 'Plain flat near jacuzzi shop', description: 'Simple flat, nothing fancy at all here really, close to market.' }).expect(201);
+  const res = await request(ctx.app).get('/api/properties').query({ q: 'jacuzzi terrace' }).expect(200);
+  assert.equal(res.body.sort, 'relevance');
+  assert.equal(res.body.items[0].title, 'Penthouse with jacuzzi terrace');
+});
+
+test('similar listings prefer same city and budget', async () => {
+  const base = (await createProperty(ctx.app, owner.token, { title: 'Similar base 1 BHK Pune', city: 'Pune', locality: 'Kothrud', price: '9000000', bedrooms: '1' }).expect(201)).body.property;
+  await createProperty(ctx.app, owner.token, { title: 'Similar far pricey Mumbai', city: 'Mumbai', price: '90000000', bedrooms: '4' }).expect(201);
+  const near = (await createProperty(ctx.app, owner.token, { title: 'Similar near Pune 1 BHK', city: 'Pune', locality: 'Baner', price: '9500000', bedrooms: '1' }).expect(201)).body.property;
+  const sim = await request(ctx.app).get(`/api/properties/${base.slug}/similar`).expect(200);
+  assert.equal(sim.body.items[0].id, near.id);
+});
+
+test('stale edit from another tab is rejected with 409 (optimistic concurrency)', async () => {
+  const p = (await createProperty(ctx.app, owner.token, { title: 'Two tabs editing this' }).expect(201)).body.property;
+  const tabA = await request(ctx.app).patch(`/api/properties/${p.id}`).set(auth(owner.token)).field('price', '15100000').field('version', String(p.version)).expect(200);
+  assert.ok(tabA.body.property.version > p.version);
+  const tabB = await request(ctx.app).patch(`/api/properties/${p.id}`).set(auth(owner.token)).field('price', '14900000').field('version', String(p.version)).expect(409);
+  assert.match(tabB.body.error, /changed somewhere else/);
+});
+
+test('detail responses must be revalidated by the browser (no stale price after editing)', async () => {
+  const p = (await createProperty(ctx.app, owner.token, { title: 'Cache header check' }).expect(201)).body.property;
+  const res = await request(ctx.app).get(`/api/properties/${p.slug}`).expect(200);
+  assert.equal(res.headers['cache-control'], 'no-cache');
+  assert.ok(res.headers.etag);
+});
+
+test('cache: a result computed before a write is never stored after it', async () => {
+  const { cache } = await import('../src/lib/cache.js');
+  const gen = cache.generation;
+  cache.bust(); // a write lands while the slow read is in flight
+  cache.set('race-key', { stale: true }, gen);
+  assert.equal(cache.get('race-key'), undefined);
+});
+
+test('demo listings are read-only', async () => {
+  const { Property } = await import('../src/models/Property.js');
+  const p = (await createProperty(ctx.app, owner.token, { title: 'Seeded demo listing' }).expect(201)).body.property;
+  await Property.updateOne({ _id: p.id }, { $set: { isDemo: true } });
+  const r = await request(ctx.app).patch(`/api/properties/${p.id}`).set(auth(owner.token)).field('price', '1000000').expect(403);
+  assert.match(r.body.error, /Demo listings are read-only/);
+  await request(ctx.app).delete(`/api/properties/${p.id}`).set(auth(owner.token)).expect(403);
+});
+
+test('saved homes: add (idempotent), list newest first, remove', async () => {
+  const a = (await createProperty(ctx.app, owner.token, { title: 'Save me first' }).expect(201)).body.property;
+  const b = (await createProperty(ctx.app, owner.token, { title: 'Save me second' }).expect(201)).body.property;
+  await request(ctx.app).put(`/api/users/me/saved/${a.id}`).set(auth(other.token)).expect(200);
+  await request(ctx.app).put(`/api/users/me/saved/${a.id}`).set(auth(other.token)).expect(200);
+  await request(ctx.app).put(`/api/users/me/saved/${b.id}`).set(auth(other.token)).expect(200);
+  await request(ctx.app).put('/api/users/me/saved/000000000000000000000000').set(auth(other.token)).expect(404);
+  let list = await request(ctx.app).get('/api/users/me/saved').set(auth(other.token)).expect(200);
+  assert.deepEqual(list.body.ids, [b.id, a.id]);
+  await request(ctx.app).delete(`/api/users/me/saved/${b.id}`).set(auth(other.token)).expect(200);
+  list = await request(ctx.app).get('/api/users/me/saved').set(auth(other.token)).expect(200);
+  assert.deepEqual(list.body.ids, [a.id]);
+  await request(ctx.app).get('/api/users/me/saved').expect(401);
+});

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDialog } from '../lib/useDialog';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronLeft, ChevronRight, Expand, X } from 'lucide-react';
 import type { PropertyImage } from '../lib/types';
@@ -20,20 +21,19 @@ export function Gallery({ images, title }: { images: PropertyImage[]; title: str
   const [open, setOpen] = useState<number | null>(null);
   const count = images.length;
   const go = useCallback((d: number) => setOpen((i) => (i === null ? i : (i + d + count) % count)), [count]);
+  const dialog = useRef<HTMLDivElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  // Focus moves into the lightbox, Tab stays inside, Esc closes, focus returns to the photo.
+  useDialog(dialog, open !== null, () => setOpen(null), closeBtn);
 
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(null);
       if (e.key === 'ArrowRight') go(1);
       if (e.key === 'ArrowLeft') go(-1);
     };
     document.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-    };
+    return () => document.removeEventListener('keydown', onKey);
   }, [open, go]);
 
   if (!count) return <PropertyImg alt={title} className="aspect-[16/9] w-full rounded-3xl" />;
@@ -48,7 +48,14 @@ export function Gallery({ images, title }: { images: PropertyImage[]; title: str
             className={`group relative overflow-hidden ${tileClass(i, count)}`}
             aria-label={`Open photo ${i + 1} of ${count}`}
           >
-            <PropertyImg src={img.url} alt={`${title}, photo ${i + 1}`} width={i === 0 ? 1200 : 700} className="size-full object-cover transition duration-500 group-hover:scale-[1.03]" />
+            <PropertyImg
+              src={img.url}
+              alt={`${title}, photo ${i + 1}`}
+              width={i === 0 ? 900 : 500}
+              sizes={i === 0 ? (count > 1 ? '(min-width: 768px) 50vw, 100vw' : '100vw') : '(min-width: 768px) 25vw, 1px'}
+              priority={i === 0}
+              className="size-full object-cover transition duration-500 group-hover:scale-[1.03]"
+            />
             {i === 0 && (
               <span className="chip absolute right-3 bottom-3 bg-white/90 text-slate-800 shadow backdrop-blur md:hidden">
                 <Expand className="size-3.5" /> {count} photos
@@ -61,6 +68,7 @@ export function Gallery({ images, title }: { images: PropertyImage[]; title: str
       <AnimatePresence>
         {open !== null && (
           <motion.div
+            ref={dialog}
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -70,7 +78,7 @@ export function Gallery({ images, title }: { images: PropertyImage[]; title: str
             aria-label={`${title} photos`}
             onClick={() => setOpen(null)}
           >
-            <button className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20" onClick={() => setOpen(null)} aria-label="Close">
+            <button ref={closeBtn} className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20" onClick={() => setOpen(null)} aria-label="Close">
               <X className="size-6" />
             </button>
             {count > 1 && (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatINR, formatPriceShort, formatArea, istToIso, slotLabel, TIME_SLOTS, bhkLabel, amenityLabel } from '../lib/format';
-import { imageUrl } from '../lib/api';
+import { API_URL, imageUrl } from '../lib/api';
 import { safeNext } from '../pages/Login';
 
 describe('Indian formatting', () => {
@@ -36,7 +36,7 @@ describe('image URLs', () => {
   it('adds CDN resize parameters', () => {
     expect(imageUrl('https://ik.imagekit.io/demo/p/a.jpg', 400)).toBe('https://ik.imagekit.io/demo/p/a.jpg?tr=w-400%2Cq-80%2Cf-auto');
     expect(imageUrl('https://images.unsplash.com/photo-1?w=1600&q=80', 640)).toContain('w=640');
-    expect(imageUrl('/uploads/x.png')).toBe('/uploads/x.png');
+    expect(imageUrl('/uploads/x.png')).toBe(`${API_URL}/uploads/x.png`);
     expect(imageUrl(null)).toBe('');
   });
 });

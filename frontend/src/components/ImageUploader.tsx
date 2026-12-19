@@ -6,7 +6,6 @@ import type { PropertyImage } from '../lib/types';
 import { imageUrl } from '../lib/api';
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
-export const MAX_IMAGES = 4;
 const MAX_MB = 5;
 
 interface Props {
@@ -16,10 +15,12 @@ interface Props {
   files: File[];
   onFilesChange: (files: File[]) => void;
   error?: string;
+  /** From the API's /properties/meta, so the limit lives in one place (the server). */
+  maxImages?: number;
 }
 
 /** Up to 4 photos: existing ones can be removed (undoable), new ones previewed before upload. */
-export function ImageUploader({ existing, removed, onToggleRemove, files, onFilesChange, error }: Props) {
+export function ImageUploader({ existing, removed, onToggleRemove, files, onFilesChange, error, maxImages: MAX_IMAGES = 4 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -80,7 +81,7 @@ export function ImageUploader({ existing, removed, onToggleRemove, files, onFile
           {files.map((f, i) => (
             <motion.div layout key={`${f.name}-${f.lastModified}-${i}`} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="relative aspect-square overflow-hidden rounded-xl border-2 border-emerald-300">
               <img src={previews[i]} alt={f.name} className="size-full object-cover" />
-              <span className="chip absolute bottom-1.5 left-1.5 bg-emerald-600 text-white">New</span>
+              <span className="chip absolute bottom-1.5 left-1.5 bg-emerald-800 text-white">New</span>
               <button type="button" onClick={() => onFilesChange(files.filter((_, j) => j !== i))} className="absolute top-1.5 right-1.5 rounded-full bg-white/90 p-1.5 text-slate-700 shadow hover:bg-white" aria-label={`Remove ${f.name}`}>
                 <X className="size-3.5" />
               </button>

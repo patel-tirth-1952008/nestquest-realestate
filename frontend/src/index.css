@@ -13,7 +13,6 @@
 }
 
 @layer base {
-  html { scroll-behavior: smooth; }
   h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.02em; }
   :focus-visible { outline: 2px solid var(--color-emerald-600); outline-offset: 2px; }
   ::selection { background: var(--color-emerald-200); }

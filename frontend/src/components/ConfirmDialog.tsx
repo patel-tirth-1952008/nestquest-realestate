@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Spinner } from './ui';
+import { useDialog } from '../lib/useDialog';
 
 interface Props {
   open: boolean;
@@ -15,19 +16,16 @@ interface Props {
 
 export function ConfirmDialog({ open, title, children, confirmLabel = 'Confirm', danger, busy, onConfirm, onClose }: Props) {
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    cancelRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, busy, onClose]);
+  const panel = useRef<HTMLDivElement>(null);
+  // Focus starts on the safe choice, is trapped inside, and returns to the opener when closed.
+  useDialog(panel, open, () => !busy && onClose(), cancelRef);
 
   return (
     <AnimatePresence>
       {open && (
         <motion.div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !busy && onClose()}>
           <motion.div
+            ref={panel}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="confirm-title"

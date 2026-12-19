@@ -42,10 +42,10 @@ export function Select({ label, error, className, id, children, ...rest }: Selec
   return (
     <div className={className}>
       <label htmlFor={fid} className="label">{label}</label>
-      <select id={fid} className="input pr-8" aria-invalid={Boolean(error)} {...rest}>
+      <select id={fid} className="input pr-8" aria-invalid={Boolean(error)} aria-describedby={error ? `${fid}-err` : undefined} {...rest}>
         {children}
       </select>
-      {error && <p className="mt-1.5 text-xs font-medium text-rose-600">{error}</p>}
+      {error && <p id={`${fid}-err`} className="mt-1.5 text-xs font-medium text-rose-600">{error}</p>}
     </div>
   );
 }
@@ -56,8 +56,8 @@ export function Textarea({ label, error, hint, className, id, ...rest }: Textare
   return (
     <div className={className}>
       <label htmlFor={fid} className="label">{label}</label>
-      <textarea id={fid} className="input min-h-28 resize-y" aria-invalid={Boolean(error)} {...rest} />
-      {error ? <p className="mt-1.5 text-xs font-medium text-rose-600">{error}</p> : hint ? <p className="mt-1.5 text-xs text-slate-500">{hint}</p> : null}
+      <textarea id={fid} className="input min-h-28 resize-y" aria-invalid={Boolean(error)} aria-describedby={error ? `${fid}-err` : hint ? `${fid}-hint` : undefined} {...rest} />
+      {error ? <p id={`${fid}-err`} className="mt-1.5 text-xs font-medium text-rose-600">{error}</p> : hint ? <p id={`${fid}-hint`} className="mt-1.5 text-xs text-slate-500">{hint}</p> : null}
     </div>
   );
 }

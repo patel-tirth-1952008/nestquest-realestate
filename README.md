@@ -8,7 +8,7 @@ SapphireIQ Full Stack Development internship, **capstone project 2 of 4** ("Real
 |---|---|
 | **Live site** | `https://<your-app>.vercel.app` *(fill in after deploying)* |
 | **Live API** | `https://<your-api>.onrender.com/api/health` |
-| **Demo logins** | `priya@nestquest.demo`, `arjun@nestquest.demo`, `rahul@nestquest.demo`, all with password `Demo@1234` |
+| **Demo logins** | `priya@nestquest.demo`, `arjun@nestquest.demo`, `rahul@nestquest.demo`, all with password `Demo@1234` (shared accounts: see *Demo safety* below) |
 
 ---
 
@@ -20,7 +20,7 @@ SapphireIQ Full Stack Development internship, **capstone project 2 of 4** ("Real
 | Backend (`backend/`) | Node.js + **Express 5**, **Mongoose** / MongoDB Atlas, JWT + bcrypt, Multer, Zod validation, Helmet, CORS allow-list, express-rate-limit, Nodemailer + Brevo HTTP API |
 | Images | **ImageKit** CDN (REST upload API, on-the-fly resizing via `?tr=w-800`) |
 | Hosting | Frontend on **Vercel** (SPA rewrites), API on **Render**, database on **MongoDB Atlas** |
-| Tests | Backend: `node:test` + Supertest against a real embedded MongoDB (33 tests). Frontend: Vitest + Testing Library (9 tests) |
+| Tests | Backend: `node:test` + Supertest against a real embedded MongoDB (51 tests). Frontend: Vitest + Testing Library (15 tests) |
 | Optional AI (Module 5) | Firecrawl v2 search + scrape, Claude (Anthropic SDK, structured JSON output) for ranking, behind feature flags |
 
 ```
@@ -85,7 +85,9 @@ Use real services locally (optional): copy `backend/.env.example` to `backend/.e
 ### Module 2: Properties, filters and images ✅
 - [x] Logged-in users create / edit / delete **only their own** listings (enforced server-side: `403` for anyone else)
 - [x] Up to **4 images** per property: Multer (memory) → byte-level image check → **ImageKit** CDN; remove/replace photos on edit
-- [x] Listing page with filters as **URL query params**: price range, type (multi), location (city/locality/state/PIN), area, bedrooms, furnishing, text search, sort, pagination
+- [x] Listing page with filters as **URL query params**: price range, type (multi), location (city/locality/state/PIN), area, bedrooms, furnishing, text search (best match first), sort, pagination
+- [x] Location search built for Indian users: old and new city names both work (Bangalore/Bengaluru, Gurgaon/Gurugram, Bombay/Mumbai…), and "Whitefield, Bengaluru" or "flat in andheri 400099" match word by word
+- [x] Buyer extras: save/shortlist homes (heart on every card, *Dashboard → Saved*), home-loan **EMI calculator**, *View on Google Maps*, share (WhatsApp-friendly link), "similar homes" ranked by city, budget, type and BHK
 - [x] Photo gallery with lightbox (keyboard arrows / Esc)
 - [x] India-focused: ₹ with lakh/crore formatting, Indian cities & states, sq ft, PIN codes, +91 mobiles
 - **Checkpoint:** add a property with 4 images → filter by price and type → log in as another user and try to edit it (blocked)
@@ -93,8 +95,8 @@ Use real services locally (optional): copy `backend/.env.example` to `backend/.e
 ### Module 3: Appointments and dashboard ✅
 - [x] Book a viewing as a **guest** (`POST /api/appointments/guest`) or a **logged-in user** (`POST /api/appointments`): one `Appointment` model
 - [x] Status `pending` / `confirmed` / `cancelled`; owners confirm or decline, requesters cancel; guests cancel with the secret link from their email
-- [x] Slot rules: from 1 hour ahead to 60 days ahead, 9 AM to 7 PM IST, half-hour steps; no double-booking the same slot
-- [x] Protected dashboard: **my listings**, **visit requests on my listings**, **my visits**, account settings
+- [x] Slot rules: from 1 hour ahead to 60 days ahead, 9 AM to 7 PM IST, half-hour steps; no double-booking the same slot. The form only offers slots that are still bookable (late in the evening it starts from tomorrow)
+- [x] Protected dashboard: **my visits**, **saved homes**, **my listings**, **visit requests on my listings**, account settings (buyers land on their visits, sellers on their listings)
 - [x] Email notifications to the visitor and the owner
 - **Checkpoint:** book as a guest → log in → add a listing → see it and its appointments on the dashboard
 
@@ -121,12 +123,13 @@ Use real services locally (optional): copy `backend/.env.example` to `backend/.e
 1. Open the live site. The home page shows the 16 demo properties across Mumbai, Bengaluru, Pune, Hyderabad, Gurugram and more.
 2. **Filters:** go to *Buy*, pick *Apartment*, set *Max ₹2 Cr*. The URL updates (`/properties?type=apartment&maxPrice=20000000`), so the search can be shared or bookmarked.
 3. **Guest booking:** open any property and request a visit with your own email, without logging in. You get a confirmation email with a cancel link.
-4. **Owner dashboard:** log in as the owner of that property (the detail page says "Listed by Arjun Mehta" or "Priya Sharma"; password `Demo@1234`). Open *Dashboard → Visit requests* and confirm the visit; the guest gets a "Viewing confirmed" email.
-5. **Create a listing:** *List property*, add 4 photos, publish. The photos are served from `ik.imagekit.io`.
+4. **Owner dashboard:** log in as the owner of that property (the detail page says "Listed by Arjun Mehta" or "Priya Sharma"; password `Demo@1234`). Open *Dashboard → Visit requests* and confirm the visit; the guest gets a "Viewing confirmed" email. (On these shared demo accounts visitors' emails and phones are shown masked.)
+5. **Create a listing:** *List property*, add 4 photos, publish. The photos are served from `ik.imagekit.io`. Edit it, change the price, save.
 6. **Ownership:** log out, log in as `rahul@nestquest.demo`, open that new listing: there is no edit button, and `PATCH /api/properties/:id` returns `403`.
-7. **Password reset:** *Log in → Forgot password?* with an account whose inbox you can read.
-8. **Deep link:** paste `https://<your-app>.vercel.app/dashboard` into a new tab.
-9. **SEO:** `https://<your-app>.vercel.app/sitemap.xml` and `/robots.txt`.
+7. **Buyer extras:** search "bangalore" or "Whitefield, Bengaluru"; tap the heart on a few homes and open *Dashboard → Saved*; try the EMI calculator on a property page.
+8. **Password reset:** *Log in → Forgot password?* with an account whose inbox you can read.
+9. **Deep link:** paste `https://<your-app>.vercel.app/dashboard` into a new tab.
+10. **SEO:** `https://<your-app>.vercel.app/sitemap.xml` and `/robots.txt`.
 
 ---
 
@@ -140,14 +143,16 @@ Base URL: `/api`. Authenticated routes need `Authorization: Bearer <token>`.
 | POST | `/auth/login` | – | `{ email, password }` → `{ token, user }` |
 | POST | `/auth/forgot-password` | – | `{ email }`, same reply whether or not the account exists |
 | POST | `/auth/reset-password` | – | `{ token, password }` → `{ token, user }` |
-| GET / PATCH | `/users/me` | ✔ | read / update name and phone |
+| GET / PATCH | `/users/me` | ✔ | read / update name and/or phone (partial) |
+| GET | `/users/me/saved` | ✔ | saved homes, most recent first |
+| PUT / DELETE | `/users/me/saved/:propertyId` | ✔ | save / unsave (idempotent) |
 | POST | `/users/me/password` | ✔ | `{ currentPassword, newPassword }` |
-| GET | `/properties` | – | `q, location, city, type (comma list), minPrice, maxPrice, minArea, maxArea, bedrooms, furnishing, sort, page, limit` |
+| GET | `/properties` | – | `q, location, city, type (comma list), minPrice, maxPrice, minArea, maxArea, bedrooms, furnishing, sort (relevance/newest/price-asc/price-desc/area-desc), page, limit` |
 | GET | `/properties/meta` | – | cities with counts, types, amenities, price range |
 | GET | `/properties/mine` | ✔ | my listings with request counts |
 | GET | `/properties/:idOrSlug` (`/similar`) | – | details / similar listings |
 | POST | `/properties` | ✔ | multipart: fields + `images` (1 to 4). Send `Idempotency-Key` to make retries safe |
-| PATCH | `/properties/:id` | owner | multipart: changed fields, new `images`, `removeImageIds` |
+| PATCH | `/properties/:id` | owner | multipart: changed fields, new `images`, `removeImageIds`, `version` (stale version → 409) |
 | DELETE | `/properties/:id` | owner | also cancels open visits and deletes the CDN images |
 | POST | `/appointments/guest` | – | `{ propertyId, name, email, phone?, message?, scheduledAt }` → also returns `cancelToken` |
 | POST | `/appointments` | ✔ | `{ propertyId, scheduledAt, phone?, message? }` |
@@ -162,12 +167,17 @@ Base URL: `/api`. Authenticated routes need `Authorization: Bearer <token>`.
 ## Security and performance
 
 - **Ownership** is checked on the server before any upload is even parsed; the UI hiding buttons is only a convenience.
-- **No double submits:** listing creation and bookings take an `Idempotency-Key` (a fresh UUID per form attempt) backed by unique indexes, so a double click or a retried request returns the same record. Status changes are single conditional updates (`pending → confirmed`), so races are harmless. Listings use optimistic concurrency, so two tabs can't silently overwrite each other.
+- **No double submits:** listing creation and bookings take an `Idempotency-Key` (a fresh UUID per form attempt) backed by unique indexes, so a double click or a retried request returns the same record (a replayed guest booking gets a fresh cancel link). Status changes are single conditional updates (`pending → confirmed`), so races are harmless.
+- **No lost edits:** every listing carries a `version`; the edit form sends back the version it loaded, and a save from a stale tab gets `409` instead of silently overwriting newer changes.
+- **Inbox-flood guard:** guest emails are unverified, so each address can make at most 5 viewing requests a day, and outgoing mail has a daily budget (`MAIL_DAILY_LIMIT`, default 250, under Brevo's free 300/day) with headroom reserved for password resets.
 - **Uploads:** max 4 files, 5 MB each, JPG/PNG/WebP/AVIF, verified by the file's **magic bytes**, not its name or MIME type. A failed save rolls back already-uploaded CDN files.
-- **Auth:** bcrypt (cost 12); a login with an unknown email takes as long as a wrong password (no account enumeration by timing); identical error messages; JWTs carry a token version that is bumped on password change or reset, which signs out every other device.
+- **Auth:** bcrypt (cost 12); a login with an unknown email takes as long as a wrong password (no account enumeration by timing); identical error messages; JWTs carry a token version that is bumped on password change or reset, which signs out every other device and invalidates any outstanding reset link. Session errors carry a code (`SESSION_EXPIRED`), so the app only logs you out when the session is really gone, not on a mistyped current password or a slow cold start. Registration does say "email already registered" (a deliberate UX trade-off; it's rate-limited, and forgot-password never reveals it).
+- **Demo safety:** the demo accounts are public, so they can't change their password or profile, the 16 demo listings are read-only (you can create, edit and delete your own), visitors' contact details are masked for them, and sample visits are refreshed into the future on every boot.
 - **Rate limits** key on the real visitor IP: Render sits behind Cloudflare, so `CLIENT_IP_HEADER=cf-connecting-ip` is set; IPv6 is grouped by subnet.
 - **Tokens** live in `localStorage` and are sent as a Bearer header (works across the Vercel and Render domains without third-party cookies, and CSRF does not apply). The XSS risk this carries is reduced by a strict CSP on Vercel (`script-src 'self'`) and by React's escaping (no raw HTML from users is ever rendered).
-- **Caching:** hot public reads (search, details, meta, sitemap) are cached in memory on the API for up to 60 s and cleared on every write; responses carry `Cache-Control` + strong ETags; the client caches with TanStack Query; static assets are immutable for a year; images are resized by the CDN (`srcset`).
+- **Caching:** hot public reads (search, details, meta, similar, sitemap) are cached in memory on the API (60 s, capped at ~32 MB) and cleared on every write, with a generation check so a slow read can never re-store stale data after a write. Browsers revalidate (`no-cache` + strong ETag → cheap 304s), so an owner sees their edit immediately. The client caches with TanStack Query; static assets are immutable for a year; images are resized by the CDN with `srcset`/`sizes`, and the main photo loads with high priority.
+- **Indexes** match the real queries (status + city + type + price; owner/user + date for dashboards; email + date for booking limits). Boot only *creates* missing indexes; `npm --prefix backend run db:sync-indexes` drops obsolete ones when you choose to.
+- **Accessibility:** dialogs, the photo lightbox and the mobile filter drawer trap focus, close on Esc and return focus; visible keyboard focus everywhere; errors are linked to their fields; animations respect "reduce motion".
 - **Privacy:** owner emails are never exposed on listings; a requester's contact details are visible only to the owner of that listing.
 
 ---
@@ -183,7 +193,7 @@ Use your existing cluster **Cluster0-for-claude**. In *Database Access* make sur
 Sign up at imagekit.io. In *Developer options* copy the **public key**, **private key** and **URL endpoint**.
 
 ### 3. Brevo (existing)
-In Brevo: *SMTP & API → API Keys → Generate*. Your verified sender is `tirpatel007@gmail.com`, so `MAIL_FROM` is `NestQuest <tirpatel007@gmail.com>`.
+In Brevo: *SMTP & API → API Keys → Generate*. `MAIL_FROM` must use a sender address you have verified in Brevo (*Senders, domains & dedicated IPs*), e.g. `NestQuest <you@example.com>`.
 
 ### 4. API on Render
 1. Push this repo to GitHub (see below).
@@ -215,3 +225,11 @@ cd C:\Users\tirth\OneDrive\Desktop\realestate-sapphireiq
 git remote add origin https://github.com/patel-tirth-1952008/<repo-name>.git
 git push -u origin main
 ```
+
+---
+
+## Known limitations / next steps
+
+- **Link previews:** WhatsApp/Facebook previews of a property link show the site's default card, because the page title and image are set in the browser. Per-property previews need a small Vercel function that serves Open Graph tags for `/properties/:slug`.
+- **Linting:** ESLint isn't set up yet because `typescript-eslint` doesn't support TypeScript 7 (used here) at the time of writing. `npm run build` type-checks everything with `tsc`.
+- **Single instance:** the response cache and rate-limit counters live in memory, which is right for one Render instance. With several instances, move both to Redis.

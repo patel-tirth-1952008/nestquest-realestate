@@ -5,18 +5,19 @@ import { Appointment, APPOINTMENT_STATUS } from '../models/Appointment.js';
 import { Property } from '../models/Property.js';
 import { User } from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
-import { validate, z } from '../middleware/validate.js';
+import { validate } from '../middleware/validate.js';
+import { z, objectId, emailSchema, phoneSchema, idempotencyKeyOf } from '../validation.js';
 import { bookingLimiter } from '../middleware/rateLimiters.js';
 import { HttpError, badRequest, conflict, forbidden, notFound } from '../lib/httpError.js';
 import { queueMail } from '../lib/mailer.js';
-import { bookingReceivedEmail, ownerNewRequestEmail, statusChangedEmail } from '../lib/emails.js';
-import { emailSchema, phoneSchema } from './auth.js';
-import { objectId } from './properties.js';
+import { bookingReceivedEmail, ownerNewRequestEmail, statusChangedEmail, ownerCancelledEmail } from '../lib/emails.js';
 
 const router = Router();
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const MAX_ACTIVE_PER_EMAIL = 10;
+/** Guests are unverified: cap requests per address per day, so nobody can flood someone's inbox. */
+const MAX_PER_EMAIL_PER_DAY = 5;
 const IST_OFFSET_MIN = 330;
 
 /** Viewings: from 1 hour ahead up to 60 days ahead, 9:00 to 19:00 India time, on the half hour. */
@@ -39,13 +40,17 @@ const scheduledAt = z.coerce.date('Choose a valid date and time.').superRefine((
 const common = {
   propertyId: objectId,
   scheduledAt,
-  phone: phoneSchema,
+  phone: phoneSchema.optional().default(''),
   message: z.string().trim().max(1000).optional().default(''),
 };
 const guestBody = z.object({ ...common, name: z.string().trim().min(2, 'Enter your name.').max(80), email: emailSchema });
 const userBody = z.object(common);
 
-export function serializeAppointment(a, { includeContact = true } = {}) {
+/** "rahul.verma@gmail.com" -> "ra•••@gmail.com", "9876543210" -> "98••••••10". */
+const maskEmail = (e = '') => e.replace(/^(.{0,2})[^@]*(@.*)$/, '$1•••$2');
+const maskPhone = (p = '') => (p ? p.replace(/^(\+?\d{2})\d+(\d{2})$/, '$1••••••$2') : '');
+
+export function serializeAppointment(a, { includeContact = true, maskContact = false } = {}) {
   const p = a.property && typeof a.property === 'object' && a.property.title ? a.property : null;
   const snap = a.propertySnapshot || {};
   return {
@@ -56,12 +61,12 @@ export function serializeAppointment(a, { includeContact = true } = {}) {
       title: p?.title ?? snap.title,
       city: p?.location?.city ?? snap.city,
       locality: p?.location?.locality ?? snap.locality,
-      image: p?.images?.[0]?.url ?? snap.image ?? null,
+      image: p ? (p.images?.[0]?.url ?? null) : null, // a removed listing's photos are deleted too
       price: p?.price ?? null,
       removed: !p,
     },
     name: a.name,
-    ...(includeContact ? { email: a.email, phone: a.phone } : {}),
+    ...(includeContact ? (maskContact ? { email: maskEmail(a.email), phone: maskPhone(a.phone), contactHidden: true } : { email: a.email, phone: a.phone }) : {}),
     message: a.message,
     scheduledAt: a.scheduledAt,
     status: a.status,
@@ -72,11 +77,15 @@ export function serializeAppointment(a, { includeContact = true } = {}) {
   };
 }
 
-function idempotencyKeyOf(req) {
-  const key = req.get('idempotency-key');
-  if (!key) return undefined;
-  if (!/^[\w-]{8,100}$/.test(key)) throw badRequest('Invalid Idempotency-Key header.');
-  return key;
+/**
+ * The first response (which carried the guest's cancel token) may never have reached the browser:
+ * that is exactly when a retry replays. Issue a fresh token so "Manage this booking" still works.
+ */
+async function reissueCancelToken(appt) {
+  if (!appt.isGuest || appt.status === 'cancelled') return {};
+  const cancelToken = crypto.randomBytes(24).toString('base64url');
+  await Appointment.updateOne({ _id: appt._id }, { $set: { cancelTokenHash: sha256(cancelToken) } });
+  return { cancelToken };
 }
 
 async function createAppointment(req, res, { name, email, phone, message, user }) {
@@ -88,7 +97,7 @@ async function createAppointment(req, res, { name, email, phone, message, user }
     const prior = await Appointment.findOne({ idempotencyKey }).populate('property', 'title slug location images price');
     if (prior) {
       if (prior.email !== email || prior.property?._id?.toString() !== propertyId) throw conflict('This request key was already used.');
-      return res.status(200).json({ appointment: serializeAppointment(prior), replayed: true });
+      return res.status(200).json({ appointment: serializeAppointment(prior), replayed: true, ...(await reissueCancelToken(prior)) });
     }
   }
 
@@ -99,8 +108,12 @@ async function createAppointment(req, res, { name, email, phone, message, user }
   if (!owner) throw notFound('This property does not exist or has been removed.');
   if ((user && owner._id.equals(user._id)) || owner.email === email) throw badRequest("You can't book a viewing of your own listing.");
 
-  const active = await Appointment.countDocuments({ email, active: true, scheduledAt: { $gt: new Date() } });
+  const [active, today] = await Promise.all([
+    Appointment.countDocuments({ email, active: true, scheduledAt: { $gt: new Date() } }),
+    Appointment.countDocuments({ email, createdAt: { $gt: new Date(Date.now() - 24 * 3600_000) } }),
+  ]);
   if (active >= MAX_ACTIVE_PER_EMAIL) throw new HttpError(429, `You already have ${MAX_ACTIVE_PER_EMAIL} upcoming viewings. Cancel one before booking another.`);
+  if (today >= MAX_PER_EMAIL_PER_DAY) throw new HttpError(429, `This email address has made ${MAX_PER_EMAIL_PER_DAY} viewing requests in the last 24 hours. Please try again tomorrow.`);
 
   const cancelToken = user ? null : crypto.randomBytes(24).toString('base64url');
   const appt = new Appointment({
@@ -123,11 +136,18 @@ async function createAppointment(req, res, { name, email, phone, message, user }
     if (err.code === 11000) {
       if (idempotencyKey && err.keyPattern?.idempotencyKey) {
         const prior = await Appointment.findOne({ idempotencyKey }).populate('property', 'title slug location images price');
-        if (prior && prior.email === email) return res.status(200).json({ appointment: serializeAppointment(prior), replayed: true });
+        if (prior && prior.email === email) return res.status(200).json({ appointment: serializeAppointment(prior), replayed: true, ...(await reissueCancelToken(prior)) });
       }
       throw conflict('You already have a viewing booked for this property at that time.');
     }
     throw err;
+  }
+
+  // The owner may have deleted the listing between our check and the insert: undo instead of
+  // leaving a pending visit on a listing that no longer exists.
+  if (!(await Property.exists({ _id: property._id }))) {
+    await Appointment.deleteOne({ _id: appt._id });
+    throw notFound('This property was just removed by its owner.');
   }
 
   const cancelLink = cancelToken ? `${config.siteUrl}/appointments/${appt._id}/cancel?token=${cancelToken}` : null;
@@ -165,7 +185,7 @@ function listFilter(base, q) {
 /* Viewings I requested. */
 router.get('/mine', requireAuth, validate({ query: listQuery }), async (req, res) => {
   const items = await Appointment.find(listFilter({ user: req.user._id }, req.valid.query))
-    .sort({ scheduledAt: 1 })
+    .sort({ scheduledAt: -1 })
     .limit(200)
     .populate('property', 'title slug location images price')
     .lean();
@@ -175,11 +195,13 @@ router.get('/mine', requireAuth, validate({ query: listQuery }), async (req, res
 /* Viewings requested on my listings. */
 router.get('/received', requireAuth, validate({ query: listQuery }), async (req, res) => {
   const items = await Appointment.find(listFilter({ owner: req.user._id }, req.valid.query))
-    .sort({ scheduledAt: 1 })
+    .sort({ scheduledAt: -1 })
     .limit(200)
     .populate('property', 'title slug location images price')
     .lean();
-  res.set('Cache-Control', 'private, no-store').json({ items: items.map((a) => serializeAppointment(a)) });
+  // The demo owner accounts are public: never show real visitors' contact details through them.
+  const maskContact = Boolean(req.user.isDemo);
+  res.set('Cache-Control', 'private, no-store').json({ items: items.map((a) => serializeAppointment(a, { maskContact })) });
 });
 
 /**
@@ -200,7 +222,7 @@ router.patch(
     const { status, reason } = req.body;
     if (appt.status === status) {
       await appt.populate('property', 'title slug location images price');
-      return res.json({ appointment: serializeAppointment(appt, { includeContact: isOwner }), unchanged: true });
+      return res.json({ appointment: serializeAppointment(appt, { includeContact: isOwner, maskContact: req.user.isDemo }), unchanged: true });
     }
     let update;
     let from;
@@ -220,9 +242,9 @@ router.patch(
     if (isOwner) queueMail(statusChangedEmail(updated, property, status));
     else {
       const owner = await User.findById(appt.owner).lean();
-      if (owner) queueMail({ ...statusChangedEmail(updated, property, status), to: owner.email, subject: `Viewing cancelled by ${updated.name}: ${property.title}` });
+      if (owner) queueMail(ownerCancelledEmail(owner, updated, property));
     }
-    res.json({ appointment: serializeAppointment(updated, { includeContact: isOwner }) });
+    res.json({ appointment: serializeAppointment(updated, { includeContact: isOwner, maskContact: isOwner && req.user.isDemo }) });
   },
 );
 
@@ -252,7 +274,7 @@ router.post('/:id/guest-cancel', bookingLimiter, validate({ params: z.object({ i
   ).populate('property', 'title slug location images price');
   if (updated) {
     const owner = await User.findById(appt.owner).lean();
-    if (owner && updated.property) queueMail({ ...statusChangedEmail(updated, updated.property, 'cancelled'), to: owner.email, subject: `Viewing cancelled by ${updated.name}: ${updated.property.title}` });
+    if (owner && updated.property) queueMail(ownerCancelledEmail(owner, updated, updated.property));
   }
   res.json({ appointment: serializeAppointment(updated || appt) });
 });

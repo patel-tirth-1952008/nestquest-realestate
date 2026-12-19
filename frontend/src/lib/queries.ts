@@ -9,6 +9,7 @@ export const qk = {
   similar: (idOrSlug: string) => ['properties', 'similar', idOrSlug] as const,
   mine: ['properties', 'mine'] as const,
   myAppointments: ['appointments', 'mine'] as const,
+  saved: ['saved'] as const,
   received: ['appointments', 'received'] as const,
 };
 
@@ -65,5 +66,35 @@ export function useSetAppointmentStatus() {
       qc.invalidateQueries({ queryKey: ['appointments'] });
       qc.invalidateQueries({ queryKey: qk.mine });
     },
+  });
+}
+
+/** My saved (shortlisted) homes. Only fetched when logged in. */
+export const useSaved = (enabled: boolean) =>
+  useQuery({
+    queryKey: qk.saved,
+    queryFn: async () => (await api.get<{ ids: string[]; items: Property[] }>('/users/me/saved')).data,
+    enabled,
+    staleTime: 60_000,
+  });
+
+/** Save / unsave with an optimistic update (the heart flips instantly, rolls back on error). */
+export function useToggleSaved() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ property, save }: { property: Property; save: boolean }) =>
+      save ? api.put(`/users/me/saved/${property.id}`) : api.delete(`/users/me/saved/${property.id}`),
+    onMutate: async ({ property, save }) => {
+      await qc.cancelQueries({ queryKey: qk.saved });
+      const prev = qc.getQueryData<{ ids: string[]; items: Property[] }>(qk.saved);
+      const items = prev?.items ?? [];
+      qc.setQueryData(qk.saved, {
+        ids: save ? [property.id, ...(prev?.ids ?? []).filter((i) => i !== property.id)] : (prev?.ids ?? []).filter((i) => i !== property.id),
+        items: save ? [property, ...items.filter((p) => p.id !== property.id)] : items.filter((p) => p.id !== property.id),
+      });
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => ctx?.prev && qc.setQueryData(qk.saved, ctx.prev),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.saved }),
   });
 }

@@ -12,11 +12,11 @@ export const setFirecrawlFetch = (fn) => {
   fetchImpl = fn || ((...a) => globalThis.fetch(...a));
 };
 
-async function call(path, key, body, { retries = 3, timeoutMs = 45_000 } = {}) {
+async function call(path, key, body, { retries = 3, timeoutMs = 45_000, signal } = {}) {
   const res = await fetchWithRetry(
     `${config.ai.firecrawlBaseUrl}${path}`,
     { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) },
-    { retries, baseMs: process.env.NODE_ENV === 'test' ? 5 : 600, maxMs: 8000, timeoutMs, fetchImpl },
+    { retries, baseMs: process.env.NODE_ENV === 'test' ? 5 : 600, maxMs: 8000, timeoutMs, fetchImpl, signal },
   );
   if (res.status === 401 || res.status === 403) throw new HttpError(400, 'Firecrawl rejected your API key. Check it and try again.');
   if (res.status === 402) throw new HttpError(402, 'Your Firecrawl account is out of credits.');
@@ -26,16 +26,16 @@ async function call(path, key, body, { retries = 3, timeoutMs = 45_000 } = {}) {
 }
 
 /** Web search, India-focused. Returns [{ url, title, description }]. */
-export async function search(key, query, limit = 10) {
-  const json = await call('/v2/search', key, { query, limit, country: 'IN', location: 'India' });
+export async function search(key, query, limit = 10, signal) {
+  const json = await call('/v2/search', key, { query, limit, country: 'IN', location: 'India' }, { retries: 2, timeoutMs: 25_000, signal });
   const web = json?.data?.web ?? (Array.isArray(json?.data) ? json.data : []);
   return web.filter((r) => r && typeof r.url === 'string').map((r) => ({ url: r.url, title: String(r.title || ''), description: String(r.description || '') }));
 }
 
 /** Scrape one page to markdown. Returns null on failure (one bad page must not sink the search). */
-export async function scrape(key, url) {
+export async function scrape(key, url, signal) {
   try {
-    const json = await call('/v2/scrape', key, { url, formats: ['markdown'], onlyMainContent: true, timeout: 30000 }, { retries: 2, timeoutMs: 40_000 });
+    const json = await call('/v2/scrape', key, { url, formats: ['markdown'], onlyMainContent: true, timeout: 20000 }, { retries: 1, timeoutMs: 25_000, signal });
     return { markdown: String(json?.data?.markdown || ''), title: String(json?.data?.metadata?.title || '') };
   } catch (err) {
     if (err.status === 400 || err.status === 402) throw err; // key problems affect every page: surface them

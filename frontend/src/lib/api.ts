@@ -30,9 +30,9 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (res) => res,
-  (error: AxiosError) => {
-    const hadToken = Boolean(error.config?.headers?.Authorization);
-    if (error.response?.status === 401 && hadToken) {
+  (error: AxiosError<{ code?: string }>) => {
+    // Only a bad *session* logs the user out, never some other 401-shaped answer.
+    if (error.response?.status === 401 && error.response.data?.code === 'SESSION_EXPIRED') {
       tokenStore.clear();
       window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
     }

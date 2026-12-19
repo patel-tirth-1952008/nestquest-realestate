@@ -12,7 +12,7 @@ const property: Property = {
   id: '1', slug: 'sea-view-3-bhk-abc123', title: 'Sea-view 3 BHK', description: 'Lovely home by the sea in Mumbai.', type: 'apartment', price: 68500000, areaSqft: 1650,
   pricePerSqft: 41515, bedrooms: 3, bathrooms: 3, furnishing: 'semi-furnished', amenities: ['lift'],
   location: { address: '', locality: 'Bandra West', city: 'Mumbai', state: 'Maharashtra', pincode: '400050' },
-  images: [{ id: 'i1', url: 'https://images.unsplash.com/photo-1?w=1600' }], status: 'available', ownerId: 'u1', createdAt: '2026-12-01', updatedAt: '2026-12-01',
+  images: [{ id: 'i1', url: 'https://images.unsplash.com/photo-1?w=1600' }], status: 'available', version: 0, ownerId: 'u1', createdAt: '2026-12-01', updatedAt: '2026-12-01',
 };
 
 function withProviders(ui: React.ReactNode, path = '/') {

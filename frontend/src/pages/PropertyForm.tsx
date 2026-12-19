@@ -9,8 +9,9 @@ import { Seo } from '../components/Seo';
 import { ImageUploader } from '../components/ImageUploader';
 import { EmptyState, ErrorState, Input, PageLoader, Select, Spinner, Textarea } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { useMeta, useProperty } from '../lib/queries';
+import { qk, useMeta, useProperty } from '../lib/queries';
 import { api, errorMessage, fieldErrors, newIdempotencyKey } from '../lib/api';
+import axios from 'axios';
 import { amenityLabel, formatPriceShort, FURNISHING_LABELS, INDIAN_STATES, POPULAR_CITIES, TYPE_LABELS } from '../lib/format';
 import type { Property } from '../lib/types';
 
@@ -42,10 +43,25 @@ export default function PropertyForm() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const idemKey = useRef(newIdempotencyKey());
+  const [scrollToError, setScrollToError] = useState(0);
+  // The version this form was filled from: sent back so a save from a stale tab is refused.
+  const loadedVersion = useRef<number | undefined>(undefined);
 
+  // Fill the form once, from fresh data (a refetch must not overwrite what the user is typing).
   useEffect(() => {
-    if (existing.data) setForm(fromProperty(existing.data));
+    if (existing.data && loadedVersion.current === undefined) {
+      setForm(fromProperty(existing.data));
+      loadedVersion.current = existing.data.version;
+    }
   }, [existing.data]);
+
+  // Runs after React has rendered the new error messages, so the first invalid field exists.
+  useEffect(() => {
+    if (!scrollToError) return;
+    const el = document.querySelector<HTMLElement>('[aria-invalid="true"]');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el?.focus({ preventScroll: true });
+  }, [scrollToError]);
 
   if (editing && existing.isLoading) return <PageLoader />;
   if (editing && existing.isError) return <div className="container-page py-16"><ErrorState message={errorMessage(existing.error)} /></div>;
@@ -55,6 +71,15 @@ export default function PropertyForm() {
         <EmptyState title="You can only edit your own listings" action={<Link to="/dashboard" className="btn-primary">Go to dashboard</Link>} />
       </div>
     );
+  if (editing && existing.data?.isDemo)
+    return (
+      <div className="container-page py-16">
+        <EmptyState title="Demo listings are read-only" action={<Link to="/properties/new" className="btn-primary">List your own property</Link>}>
+          Every reviewer sees the same demo data, so it can't be edited or deleted. List a property of your own to try editing.
+        </EmptyState>
+      </div>
+    );
+  const maxImages = meta.data?.maxImages ?? 4;
 
   const isPlot = form.type === 'plot';
   const set = (k: keyof FormState) => (e: { target: { value: string } }) => {
@@ -75,7 +100,7 @@ export default function PropertyForm() {
     if (!form.state) e.state = 'Choose the state.';
     if (form.pincode && !/^[1-9]\d{5}$/.test(form.pincode)) e.pincode = 'Enter a valid 6-digit PIN code.';
     if (imageCount < 1) e.images = 'Add at least one photo.';
-    if (imageCount > 4) e.images = 'At most 4 photos.';
+    if (imageCount > maxImages) e.images = `At most ${maxImages} photos.`;
     return e;
   }
 
@@ -86,7 +111,7 @@ export default function PropertyForm() {
     if (Object.keys(local).length) {
       setErrors(local);
       toast.error('Please fix the highlighted fields.');
-      document.querySelector('[aria-invalid="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setScrollToError((n) => n + 1);
       return;
     }
     const fd = new FormData();
@@ -101,6 +126,7 @@ export default function PropertyForm() {
     if (form.amenities.length) form.amenities.forEach((a) => fd.append('amenities', a));
     else fd.append('amenities', '');
     removed.forEach((r) => fd.append('removeImageIds', r));
+    if (editing && loadedVersion.current !== undefined) fd.append('version', String(loadedVersion.current));
     files.forEach((f) => fd.append('images', f));
 
     setBusy(true);
@@ -110,11 +136,20 @@ export default function PropertyForm() {
       const { data } = editing
         ? await api.patch<{ property: Property }>(`/properties/${id}`, fd, cfg)
         : await api.post<{ property: Property }>('/properties', fd, { ...cfg, headers: { 'Idempotency-Key': idemKey.current } });
-      qc.invalidateQueries({ queryKey: ['properties'] });
+      // Put the saved listing straight into the cache (by slug and id), so the detail page and a
+      // second "Edit" show what was just saved, not an older copy.
+      qc.setQueryData(qk.one(data.property.slug), data.property);
+      qc.setQueryData(qk.one(data.property.id), data.property);
+      qc.invalidateQueries({ queryKey: ['properties'], predicate: (q) => q.queryKey[1] !== 'one' });
       toast.success(editing ? 'Listing updated.' : 'Your property is live!');
       navigate(`/properties/${data.property.slug}`);
     } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 409) {
+        toast.error(errorMessage(err), { duration: 10_000, action: { label: 'Reload', onClick: () => window.location.reload() } });
+        return;
+      }
       setErrors(fieldErrors(err));
+      setScrollToError((n) => n + 1);
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
@@ -212,6 +247,7 @@ export default function PropertyForm() {
             files={files}
             onFilesChange={(f) => (setFiles(f), setErrors((e) => ({ ...e, images: '' })))}
             error={errors.images}
+            maxImages={maxImages}
           />
         </motion.section>
 

@@ -1,23 +1,24 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { CalendarCheck, CalendarDays, Eye, Home, Inbox, Mail, MessageSquare, Pencil, Phone, Plus, Trash2, UserRound } from 'lucide-react';
+import { CalendarCheck, CalendarDays, Eye, Heart, Home, Inbox, Lock, Mail, MessageSquare, Pencil, Phone, Plus, Trash2, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import clsx from 'clsx';
 import { Seo } from '../components/Seo';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { PropertyImg } from '../components/PropertyCard';
+import { PropertyCard, PropertyImg } from '../components/PropertyCard';
 import { EmptyState, ErrorState, Input, Spinner, StatusBadge } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { useDeleteProperty, useMyAppointments, useMyProperties, useReceivedAppointments, useSetAppointmentStatus } from '../lib/queries';
+import { useDeleteProperty, useMyAppointments, useMyProperties, useReceivedAppointments, useSaved, useSetAppointmentStatus } from '../lib/queries';
 import { api, errorMessage } from '../lib/api';
 import { formatPriceShort, formatWhen, TYPE_LABELS } from '../lib/format';
 import type { Appointment, AppointmentStatus, Property, User } from '../lib/types';
 
 const TABS = [
+  { key: 'visits', label: 'My visits', icon: CalendarDays },
+  { key: 'saved', label: 'Saved', icon: Heart },
   { key: 'listings', label: 'My listings', icon: Home },
   { key: 'requests', label: 'Visit requests', icon: Inbox },
-  { key: 'visits', label: 'My visits', icon: CalendarDays },
   { key: 'account', label: 'Account', icon: UserRound },
 ] as const;
 type Tab = (typeof TABS)[number]['key'];
@@ -25,18 +26,20 @@ type Tab = (typeof TABS)[number]['key'];
 export default function Dashboard() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = (TABS.some((t) => t.key === params.get('tab')) ? params.get('tab') : 'listings') as Tab;
   const listings = useMyProperties();
   const received = useReceivedAppointments();
   const mine = useMyAppointments();
+  const saved = useSaved(true);
+  // No tab in the URL: sellers land on their listings, everyone else (most users are buyers) on visits.
+  const tab = (TABS.some((t) => t.key === params.get('tab')) ? params.get('tab') : listings.data?.length ? 'listings' : 'visits') as Tab;
 
   const now = Date.now();
   const pending = received.data?.filter((a) => a.status === 'pending' && new Date(a.scheduledAt).getTime() > now).length ?? 0;
   const upcoming = mine.data?.filter((a) => a.status !== 'cancelled' && new Date(a.scheduledAt).getTime() > now).length ?? 0;
   const stats = [
-    { label: 'Active listings', value: listings.data?.filter((p) => p.status === 'available').length, icon: Home, tab: 'listings' as Tab },
+    { label: 'Upcoming visits', value: upcoming, icon: CalendarCheck, tab: 'visits' as Tab },
+    { label: 'Saved homes', value: saved.data?.ids.length, icon: Heart, tab: 'saved' as Tab },
     { label: 'Requests to review', value: pending, icon: Inbox, tab: 'requests' as Tab, highlight: pending > 0 },
-    { label: 'Your upcoming visits', value: upcoming, icon: CalendarCheck, tab: 'visits' as Tab },
   ];
 
   return (
@@ -52,7 +55,7 @@ export default function Dashboard() {
         </Link>
       </div>
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-3">
+      <div className="mt-8 grid grid-cols-3 gap-2 sm:gap-4">
         {stats.map((s, i) => (
           <motion.button
             key={s.label}
@@ -60,14 +63,14 @@ export default function Dashboard() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.06 }}
             onClick={() => setParams({ tab: s.tab })}
-            className={clsx('card flex items-center gap-4 p-5 text-left transition hover:-translate-y-0.5 hover:shadow-lift', s.highlight && 'ring-2 ring-amber-300')}
+            className={clsx('card flex flex-col items-start gap-2 p-3 text-left transition hover:-translate-y-0.5 hover:shadow-lift sm:flex-row sm:items-center sm:gap-4 sm:p-5', s.highlight && 'ring-2 ring-amber-300')}
           >
-            <span className={clsx('grid size-12 place-items-center rounded-2xl', s.highlight ? 'bg-amber-100 text-amber-700' : 'bg-emerald-50 text-emerald-700')}>
+            <span className={clsx('hidden size-12 place-items-center rounded-2xl sm:grid', s.highlight ? 'bg-amber-100 text-amber-700' : 'bg-emerald-50 text-emerald-700')}>
               <s.icon className="size-6" />
             </span>
             <span>
-              <span className="block font-display text-3xl font-bold">{s.value ?? '–'}</span>
-              <span className="text-sm text-slate-500">{s.label}</span>
+              <span className="block font-display text-2xl font-bold sm:text-3xl">{s.value ?? '–'}</span>
+              <span className="text-xs text-slate-500 sm:text-sm">{s.label}</span>
             </span>
           </motion.button>
         ))}
@@ -91,10 +94,11 @@ export default function Dashboard() {
 
       <AnimatePresence mode="wait">
         <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }} className="mt-6" role="tabpanel">
+          {tab === 'saved' && <Saved q={saved} />}
           {tab === 'listings' && <Listings q={listings} />}
           {tab === 'requests' && <Appointments q={received} role="owner" />}
           {tab === 'visits' && <Appointments q={mine} role="requester" />}
-          {tab === 'account' && user && <Account user={user} />}
+          {tab === 'account' && user && (user.isDemo ? <DemoAccountNotice /> : <Account user={user} />)}
         </motion.div>
       </AnimatePresence>
     </div>
@@ -139,8 +143,14 @@ function Listings({ q }: { q: Q<Property[]> }) {
             </div>
             <div className="flex gap-2">
               <Link to={`/properties/${p.slug}`} className="btn-ghost px-3" title="View"><Eye className="size-4" /><span className="sm:sr-only">View</span></Link>
-              <Link to={`/properties/${p.id}/edit`} className="btn-secondary px-3" title="Edit"><Pencil className="size-4" /><span className="sm:sr-only">Edit</span></Link>
-              <button onClick={() => setTarget(p)} className="btn-ghost px-3 text-rose-600 hover:bg-rose-50" title="Delete"><Trash2 className="size-4" /><span className="sm:sr-only">Delete</span></button>
+              {p.isDemo ? (
+                <span className="chip self-center bg-slate-100 text-slate-600" title="Demo listings are read-only so every reviewer sees the same data"><Lock className="size-3" /> Demo listing</span>
+              ) : (
+                <>
+                  <Link to={`/properties/${p.id}/edit`} className="btn-secondary px-3" title="Edit"><Pencil className="size-4" /><span className="sm:sr-only">Edit</span></Link>
+                  <button onClick={() => setTarget(p)} className="btn-ghost px-3 text-rose-600 hover:bg-rose-50" title="Delete"><Trash2 className="size-4" /><span className="sm:sr-only">Delete</span></button>
+                </>
+              )}
             </div>
           </li>
         ))}
@@ -197,7 +207,11 @@ function Appointments({ q, role }: { q: Q<Appointment[]>; role: 'owner' | 'reque
     );
 
   const now = Date.now();
-  const items = all.filter((a) => filter === 'all' || a.status === filter);
+  const at = (a: Appointment) => new Date(a.scheduledAt).getTime();
+  const items = all
+    .filter((a) => filter === 'all' || a.status === filter)
+    // Upcoming first (soonest at the top), then past ones (most recent first).
+    .sort((a, b) => (at(a) >= now) !== (at(b) >= now) ? (at(a) >= now ? -1 : 1) : at(a) >= now ? at(a) - at(b) : at(b) - at(a));
   return (
     <>
       <div className="mb-4 flex flex-wrap gap-2">
@@ -226,15 +240,25 @@ function Appointments({ q, role }: { q: Q<Appointment[]>; role: 'owner' | 'reque
                   </div>
                   <p className="text-sm text-slate-500">{a.property.locality}, {a.property.city}</p>
                   <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-slate-800">
-                    <CalendarDays className="size-4 text-emerald-700" /> {formatWhen(a.scheduledAt)} {past && <span className="text-xs font-normal text-slate-400">(past)</span>}
+                    <CalendarDays className="size-4 text-emerald-700" /> {formatWhen(a.scheduledAt)} {past && <span className="text-xs font-normal text-slate-500">(past)</span>}
                   </p>
                 </div>
               </div>
               {role === 'owner' && (
                 <div className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-sm">
                   <p className="font-semibold">{a.name} {a.isGuest && <span className="chip ml-1 bg-white text-slate-500 ring-1 ring-slate-200">Guest</span>}</p>
-                  <p className="flex items-center gap-1.5 text-slate-600"><Mail className="size-3.5" /> <a href={`mailto:${a.email}`} className="hover:underline">{a.email}</a></p>
-                  {a.phone && <p className="flex items-center gap-1.5 text-slate-600"><Phone className="size-3.5" /> <a href={`tel:${a.phone}`} className="hover:underline">{a.phone}</a></p>}
+                  {a.contactHidden ? (
+                    <>
+                      <p className="flex items-center gap-1.5 text-slate-600"><Mail className="size-3.5" /> {a.email}</p>
+                      {a.phone && <p className="flex items-center gap-1.5 text-slate-600"><Phone className="size-3.5" /> {a.phone}</p>}
+                      <p className="flex items-center gap-1.5 text-xs text-slate-500"><Lock className="size-3" /> Contact details are hidden on shared demo accounts.</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="flex items-center gap-1.5 text-slate-600"><Mail className="size-3.5" /> <a href={`mailto:${a.email}`} className="hover:underline">{a.email}</a></p>
+                      {a.phone && <p className="flex items-center gap-1.5 text-slate-600"><Phone className="size-3.5" /> <a href={`tel:${a.phone}`} className="hover:underline">{a.phone}</a></p>}
+                    </>
+                  )}
                 </div>
               )}
               {a.message && (
@@ -315,6 +339,30 @@ function Account({ user }: { user: User }) {
         <button className="btn-primary" disabled={busy === 'pw' || !pw.currentPassword || !pw.newPassword}>{busy === 'pw' && <Spinner />} Update password</button>
       </form>
     </div>
+  );
+}
+
+function Saved({ q }: { q: Q<{ ids: string[]; items: Property[] }> }) {
+  if (q.isLoading) return <ListSkeleton />;
+  if (q.isError) return <ErrorState message={errorMessage(q.error)} onRetry={q.refetch} />;
+  if (!q.data?.items.length)
+    return (
+      <EmptyState title="No saved homes yet" icon={<Heart className="size-7" />} action={<Link to="/properties" className="btn-primary">Browse properties</Link>}>
+        Tap the heart on any property to shortlist it here and compare later.
+      </EmptyState>
+    );
+  return (
+    <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+      {q.data.items.map((p, i) => <PropertyCard key={p.id} property={p} index={i} />)}
+    </div>
+  );
+}
+
+function DemoAccountNotice() {
+  return (
+    <EmptyState title="This is a shared demo account" icon={<Lock className="size-7" />} action={<Link to="/register" className="btn-primary">Create your own account</Link>}>
+      Every reviewer uses the same demo logins, so their name, phone and password can't be changed. Register your own free account to try account settings.
+    </EmptyState>
   );
 }
 

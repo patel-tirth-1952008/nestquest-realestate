@@ -24,5 +24,7 @@ export const emailLimiter = make(60 * 60 * 1000, 5, 'Too many reset requests. Pl
 export const bookingLimiter = make(15 * 60 * 1000, 15, 'Too many viewing requests. Please try again later.');
 /** Listing writes (uploads are expensive). */
 export const writeLimiter = make(60 * 60 * 1000, 60, 'Too many changes in a short time. Please try again later.');
-/** AI hub: each call fans out to several paid API requests. */
-export const aiLimiter = make(60 * 60 * 1000, 20, 'AI search limit reached. Please try again in an hour.');
+/** AI hub: each call fans out to several paid API requests. Keyed per account (runs after requireAuth), not per IP. */
+export const aiLimiter = make(60 * 60 * 1000, 20, 'AI search limit reached. Please try again in an hour.', {
+  keyGenerator: (req) => (req.user ? `user:${req.user._id}` : clientKey(req)),
+});

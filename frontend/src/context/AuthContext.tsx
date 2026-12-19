@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import axios from 'axios';
 import { toast } from 'sonner';
 import { api, tokenStore, SESSION_EXPIRED_EVENT } from '../lib/api';
 import type { User } from '../lib/types';
@@ -23,27 +24,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(() => Boolean(tokenStore.get()));
 
-  // Restore the session on first load.
+  // Restore the session on first load. Only a 401 means "logged out": a slow or sleeping server
+  // (Render's free plan takes ~50 s to wake) is retried instead of throwing the user to /login.
   useEffect(() => {
     if (!tokenStore.get()) return;
     let cancelled = false;
-    api
-      .get<{ user: User }>('/users/me')
-      .then((res) => !cancelled && setUser(res.data.user))
-      .catch(() => !cancelled && setUser(null))
-      .finally(() => !cancelled && setLoading(false));
+    (async () => {
+      for (let attempt = 0; attempt < 3 && !cancelled; attempt += 1) {
+        try {
+          const res = await api.get<{ user: User }>('/users/me', { timeout: 60_000 });
+          if (!cancelled) setUser(res.data.user);
+          break;
+        } catch (err) {
+          if (axios.isAxiosError(err) && err.response?.status === 401) break;
+          await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        }
+      }
+      if (!cancelled) setLoading(false);
+    })();
     return () => {
       cancelled = true;
     };
   }, []);
 
+  /** Drop private cached data (my listings, visits, saved homes) so the next user never sees it. */
+  const dropPrivateData = useCallback(() => {
+    qc.removeQueries({ queryKey: ['appointments'] });
+    qc.removeQueries({ queryKey: ['properties', 'mine'] });
+    qc.removeQueries({ queryKey: ['saved'] });
+    try {
+      sessionStorage.removeItem('nq_firecrawl_key');
+    } catch {
+      /* storage unavailable */
+    }
+  }, [qc]);
+
   const clear = useCallback(() => {
     tokenStore.clear();
     setUser(null);
-    // Drop private cached data (my listings, my appointments) so the next user never sees it.
-    qc.removeQueries({ queryKey: ['appointments'] });
-    qc.removeQueries({ queryKey: ['properties', 'mine'] });
-  }, [qc]);
+    dropPrivateData();
+  }, [dropPrivateData]);
 
   useEffect(() => {
     const onExpired = () => {
@@ -63,10 +83,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('storage', onStorage);
   }, [clear]);
 
-  const setSession = useCallback((token: string, u: User) => {
-    tokenStore.set(token);
-    setUser(u);
-  }, []);
+  const setSession = useCallback(
+    (token: string, u: User) => {
+      if (user && user.id !== u.id) dropPrivateData(); // e.g. password reset for another account
+      tokenStore.set(token);
+      setUser(u);
+    },
+    [user, dropPrivateData],
+  );
 
   const value = useMemo<AuthState>(
     () => ({

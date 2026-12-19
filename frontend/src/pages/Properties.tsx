@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { SlidersHorizontal, X } from 'lucide-react';
@@ -9,7 +9,8 @@ import { Pagination } from '../components/Pagination';
 import { EmptyState, ErrorState } from '../components/ui';
 import { useMeta, useProperties } from '../lib/queries';
 import { errorMessage } from '../lib/api';
-import { FURNISHING_LABELS, POPULAR_CITIES, TYPE_LABELS } from '../lib/format';
+import { FURNISHING_LABELS, POPULAR_CITIES, TYPE_LABELS, TYPE_PLURALS } from '../lib/format';
+import { useDialog } from '../lib/useDialog';
 import type { PropertyType } from '../lib/types';
 
 const PRICE_STEPS = [
@@ -31,6 +32,8 @@ function useDebounced<T>(value: T, ms = 400) {
 export default function Properties() {
   const [params, setParams] = useSearchParams();
   const [drawer, setDrawer] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useDialog(drawerRef, drawer, () => setDrawer(false));
   const meta = useMeta();
 
   // The URL is the single source of truth for filters (shareable, back-button friendly).
@@ -39,6 +42,10 @@ export default function Properties() {
     params.forEach((v, k) => {
       if (v) q[k] = v;
     });
+    // A hand-edited or old shared link may have min > max: swap rather than show an error.
+    for (const [lo, hi] of [['minPrice', 'maxPrice'], ['minArea', 'maxArea']]) {
+      if (q[lo] && q[hi] && Number(q[lo]) > Number(q[hi])) [q[lo], q[hi]] = [q[hi], q[lo]];
+    }
     return q;
   }, [params]);
   const { data, isLoading, isFetching, isError, error, refetch } = useProperties(query);
@@ -69,14 +76,19 @@ export default function Properties() {
   const activeCount = FILTER_KEYS.filter((k) => params.get(k)).length;
   const page = Number(params.get('page') || 1);
 
-  const heading = params.get('city') ? `Properties for sale in ${params.get('city')}` : types.length === 1 ? `${TYPE_LABELS[types[0] as PropertyType] ?? 'Properties'}s for sale` : 'Properties for sale in India';
+  const what = types.length === 1 ? (TYPE_PLURALS[types[0] as PropertyType] ?? 'Properties') : 'Properties';
+  const where = params.get('city') || params.get('location');
+  const heading = `${what} for sale in ${where ? where.replace(/\b\w/g, (c) => c.toUpperCase()) : 'India'}`;
+  const minPrice = Number(params.get('minPrice') || 0);
+  const maxPrice = Number(params.get('maxPrice') || 0);
 
-  const filters = (
+  // Rendered twice (desktop sidebar + mobile drawer), so every id gets a per-copy prefix.
+  const filters = (px: string) => (
     <div className="space-y-6">
       <div>
-        <label className="label" htmlFor="f-location">Location</label>
-        <input id="f-location" className="input" placeholder="City, locality, PIN" value={location} onChange={(e) => setLocation(e.target.value)} list="f-cities" />
-        <datalist id="f-cities">{(meta.data?.cities.map((c) => c.name) ?? POPULAR_CITIES).map((c) => <option key={c} value={c} />)}</datalist>
+        <label className="label" htmlFor={`${px}-location`}>Location</label>
+        <input id={`${px}-location`} className="input" placeholder="City, locality, PIN" value={location} onChange={(e) => setLocation(e.target.value)} list={`${px}-cities`} />
+        <datalist id={`${px}-cities`}>{(meta.data?.cities.map((c) => c.name) ?? POPULAR_CITIES).map((c) => <option key={c} value={c} />)}</datalist>
         {params.get('city') && (
           <button onClick={() => update({ city: null })} className="chip mt-2 bg-emerald-50 text-emerald-800 hover:bg-emerald-100">
             City: {params.get('city')} <X className="size-3" />
@@ -105,10 +117,10 @@ export default function Properties() {
         <legend className="label">Budget</legend>
         <div className="grid grid-cols-2 gap-2">
           <select className="input" aria-label="Minimum price" value={params.get('minPrice') ?? ''} onChange={(e) => update({ minPrice: e.target.value })}>
-            {PRICE_STEPS.map((p) => <option key={p.l} value={p.v}>{p.v ? `Min ${p.l}` : 'No min'}</option>)}
+            {PRICE_STEPS.map((p) => <option key={p.l} value={p.v} disabled={Boolean(p.v && maxPrice && Number(p.v) > maxPrice)}>{p.v ? `Min ${p.l}` : 'No min'}</option>)}
           </select>
           <select className="input" aria-label="Maximum price" value={params.get('maxPrice') ?? ''} onChange={(e) => update({ maxPrice: e.target.value })}>
-            {PRICE_STEPS.map((p) => <option key={p.l} value={p.v}>{p.v ? `Max ${p.l}` : 'No max'}</option>)}
+            {PRICE_STEPS.map((p) => <option key={p.l} value={p.v} disabled={Boolean(p.v && minPrice && Number(p.v) < minPrice)}>{p.v ? `Max ${p.l}` : 'No max'}</option>)}
           </select>
         </div>
       </fieldset>
@@ -139,8 +151,8 @@ export default function Properties() {
       </fieldset>
 
       <div>
-        <label className="label" htmlFor="f-furn">Furnishing</label>
-        <select id="f-furn" className="input" value={params.get('furnishing') ?? ''} onChange={(e) => update({ furnishing: e.target.value })}>
+        <label className="label" htmlFor={`${px}-furn`}>Furnishing</label>
+        <select id={`${px}-furn`} className="input" value={params.get('furnishing') ?? ''} onChange={(e) => update({ furnishing: e.target.value })}>
           <option value="">Any</option>
           {Object.entries(FURNISHING_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
@@ -179,7 +191,7 @@ export default function Properties() {
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[17rem_1fr]">
         <aside className="hidden lg:block">
-          <div className="card sticky top-24 p-5">{filters}</div>
+          <div className="card sticky top-24 p-5">{filters('fd')}</div>
         </aside>
 
         <section aria-label="Results" className={clsx('transition-opacity', isFetching && !isLoading && 'opacity-60')}>
@@ -206,12 +218,12 @@ export default function Properties() {
         {drawer && (
           <motion.div className="fixed inset-0 z-50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <div className="absolute inset-0 bg-slate-950/40" onClick={() => setDrawer(false)} />
-            <motion.div role="dialog" aria-modal="true" aria-label="Filters" className="absolute inset-y-0 right-0 flex w-[min(22rem,90vw)] flex-col bg-white shadow-2xl" initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 30, stiffness: 300 }}>
+            <motion.div ref={drawerRef} role="dialog" aria-modal="true" aria-label="Filters" className="absolute inset-y-0 right-0 flex w-[min(22rem,90vw)] flex-col bg-white shadow-2xl" initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 30, stiffness: 300 }}>
               <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
                 <h2 className="font-semibold">Filters</h2>
                 <button onClick={() => setDrawer(false)} className="rounded-lg p-1.5 hover:bg-slate-100" aria-label="Close filters"><X className="size-5" /></button>
               </div>
-              <div className="flex-1 overflow-y-auto p-5">{filters}</div>
+              <div className="flex-1 overflow-y-auto p-5">{filters('fm')}</div>
               <div className="border-t border-slate-100 p-4">
                 <button className="btn-primary w-full" onClick={() => setDrawer(false)}>Show {data?.total ?? ''} results</button>
               </div>

@@ -4,6 +4,8 @@ import { dedupe, isRental, parseInrPrice, hostOf } from './listingUtils.js';
 import { rankListings } from './ranker.js';
 
 const SCRAPE_LIMIT = 6;
+/** Hard cap for one search, safely under Cloudflare's 100 s proxy timeout in front of Render. */
+const DEADLINE_MS = 75_000;
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -23,12 +25,13 @@ export async function runHub(brief, { firecrawlKey, anthropicKey }) {
   const parts = [brief.query, brief.propertyType && brief.propertyType !== 'any' ? brief.propertyType : '', brief.city ? `in ${brief.city}` : '', 'for sale'];
   const searchQuery = parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 
-  const hits = await firecrawl.search(firecrawlKey, searchQuery, 10);
+  const signal = AbortSignal.timeout(DEADLINE_MS);
+  const hits = await firecrawl.search(firecrawlKey, searchQuery, 10, signal);
   const unique = dedupe(hits);
   const forSale = unique.filter((h) => !isRental(h));
   const toScrape = forSale.slice(0, SCRAPE_LIMIT);
 
-  const scraped = await mapLimit(toScrape, 3, (h) => firecrawl.scrape(firecrawlKey, h.url));
+  const scraped = await mapLimit(toScrape, 3, (h) => (signal.aborted ? null : firecrawl.scrape(firecrawlKey, h.url, signal)));
   const candidates = toScrape
     .map((h, i) => {
       const page = scraped[i];
@@ -46,7 +49,7 @@ export async function runHub(brief, { firecrawlKey, anthropicKey }) {
     // A page can only be judged a rental once we've read it.
     .filter((c) => !/\b(for rent|monthly rent|to[- ]let)\b/i.test(c.markdown.slice(0, 1500)));
 
-  const { method, model, rankings } = await rankListings(brief, candidates, { anthropicKey });
+  const { method, model, rankings } = await rankListings(brief, candidates, { anthropicKey, signal });
   const byId = new Map(rankings.map((r) => [r.id, r]));
   const results = candidates
     .map((c) => {

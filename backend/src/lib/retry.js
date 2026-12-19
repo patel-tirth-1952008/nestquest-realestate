@@ -20,18 +20,20 @@ function retryAfterMs(res) {
 }
 
 export async function fetchWithRetry(url, init = {}, opts = {}) {
-  const { retries = 3, baseMs = 500, maxMs = 8000, timeoutMs = 30_000, fetchImpl = globalThis.fetch, onRetry } = opts;
+  const { retries = 3, baseMs = 500, maxMs = 8000, timeoutMs = 30_000, fetchImpl = globalThis.fetch, onRetry, signal } = opts;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
+    signal?.throwIfAborted(); // overall deadline (e.g. the whole AI search) has passed: stop retrying
     try {
-      const res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      const perTry = AbortSignal.timeout(timeoutMs);
+      const res = await fetchImpl(url, { ...init, signal: signal ? AbortSignal.any([perTry, signal]) : perTry });
       if (!RETRYABLE.has(res.status) || attempt === retries) return res;
       const wait = Math.min(maxMs, retryAfterMs(res) ?? backoffDelay(attempt, { baseMs, maxMs }));
       onRetry?.({ attempt: attempt + 1, status: res.status, wait });
       await sleep(wait);
     } catch (err) {
       lastErr = err;
-      if (attempt === retries) throw err;
+      if (attempt === retries || signal?.aborted) throw err;
       const wait = backoffDelay(attempt, { baseMs, maxMs });
       onRetry?.({ attempt: attempt + 1, error: err.message, wait });
       await sleep(wait);

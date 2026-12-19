@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="theme-color" content="#065f46" />
-    <!-- Defaults; each page overrides title/description/OG tags at runtime (React 19 document metadata). -->
+    <!--
+      Only page-independent tags live here. Each page renders its own title, description, canonical
+      and Open Graph tags (components/Seo.tsx); React 19 *adds* meta tags rather than replacing them,
+      so repeating them here would give every page two descriptions.
+    -->
     <title>NestQuest · Homes, villas &amp; plots for sale across India</title>
-    <meta name="description" content="Find verified apartments, villas, independent houses and plots for sale across India. Filter by price, location and size, then book a free site visit." />
     <meta property="og:site_name" content="NestQuest" />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="NestQuest · Homes for sale across India" />
-    <meta property="og:description" content="Browse apartments, villas and plots across India and book a site visit in seconds." />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:locale" content="en_IN" />
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased">
     <noscript>NestQuest needs JavaScript enabled to run.</noscript>

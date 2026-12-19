@@ -15,6 +15,19 @@ import { fetchWithRetry } from './retry.js';
 export const devOutbox = [];
 let transporter;
 
+// Daily send budget (per UTC day, per process). Protects the provider quota from abuse so that
+// password-reset emails keep working even if someone spams booking requests.
+const budget = { day: '', count: 0 };
+function withinBudget(critical) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (budget.day !== today) Object.assign(budget, { day: today, count: 0 });
+  const cap = config.mail.dailyLimit + (critical ? 40 : 0);
+  if (budget.count >= cap) return false;
+  budget.count += 1;
+  return true;
+}
+export const resetMailBudget = () => Object.assign(budget, { day: '', count: 0 });
+
 function smtp() {
   if (!config.mail.smtp.host) return null;
   transporter ||= nodemailer.createTransport({
@@ -47,7 +60,11 @@ async function sendBrevo({ to, subject, html, text }) {
   if (!res.ok) throw new Error(`Brevo API ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
 }
 
-export async function sendMail(msg) {
+export async function sendMail(msg, { critical = false } = {}) {
+  if (!withinBudget(critical)) {
+    console.warn(`[mail] daily limit reached; not sent: "${msg.subject}"`);
+    return { ok: false, via: 'over-budget' };
+  }
   try {
     const t = smtp();
     if (t) {
@@ -78,6 +95,6 @@ export async function sendMail(msg) {
 }
 
 /** Fire-and-forget: respond to the user immediately, deliver in the background. */
-export function queueMail(msg) {
-  sendMail(msg).catch(() => {});
+export function queueMail(msg, opts) {
+  sendMail(msg, opts).catch(() => {});
 }

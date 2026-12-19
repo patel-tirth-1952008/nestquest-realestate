@@ -54,6 +54,8 @@ const config = {
       pass: env.SMTP_PASS || '',
     },
     brevoApiKey: env.BREVO_API_KEY || '',
+    /** Brevo's free plan sends 300/day. Routine mail stops at this cap; password resets get a little headroom. */
+    dailyLimit: int(env.MAIL_DAILY_LIMIT, 250),
   },
 
   imagekit: {

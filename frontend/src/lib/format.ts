@@ -7,10 +7,11 @@ export const formatINR = (n: number) => inr.format(n);
 
 /** Compact Indian notation: ₹1.25 Cr, ₹85 L, ₹45 K. */
 export function formatPriceShort(n: number): string {
-  const trim = (x: number) => (Math.round(x * 100) / 100).toString();
-  if (n >= 1e7) return `₹${trim(n / 1e7)} Cr`;
-  if (n >= 1e5) return `₹${trim(n / 1e5)} L`;
-  if (n >= 1e3) return `₹${trim(n / 1e3)} K`;
+  const round = (x: number) => Math.round(x * 100) / 100;
+  // Choose the unit *after* rounding, so ₹99,99,999 reads "₹1 Cr", not "₹100 L".
+  if (round(n / 1e5) >= 100) return `₹${round(n / 1e7)} Cr`;
+  if (round(n / 1e3) >= 100) return `₹${round(n / 1e5)} L`;
+  if (n >= 1e3) return `₹${round(n / 1e3)} K`;
   return `₹${n}`;
 }
 
@@ -34,6 +35,16 @@ export const FURNISHING_LABELS: Record<Furnishing, string> = {
 export const STATUS_LABELS: Record<AppointmentStatus, string> = { pending: 'Pending', confirmed: 'Confirmed', cancelled: 'Cancelled' };
 
 export const amenityLabel = (a: string) => a.split('-').map((w) => (w === 'ac' ? 'AC' : w[0].toUpperCase() + w.slice(1))).join(' ');
+
+/** Plural headings: "Villas", "Plots / Land", "Commercial properties". */
+export const TYPE_PLURALS: Record<PropertyType, string> = {
+  apartment: 'Apartments',
+  'independent-house': 'Independent houses',
+  villa: 'Villas',
+  plot: 'Plots & land',
+  penthouse: 'Penthouses',
+  commercial: 'Commercial properties',
+};
 
 export const bhkLabel = (bedrooms: number, type: PropertyType) => (type === 'plot' || type === 'commercial' || !bedrooms ? TYPE_LABELS[type] : `${bedrooms} BHK ${TYPE_LABELS[type]}`);
 
@@ -82,7 +93,28 @@ export function istToIso(date: string, hhmm: string) {
 }
 
 /** Today's date in India as YYYY-MM-DD (for <input type="date" min>). */
-export function todayIst(offsetDays = 0) {
-  const d = new Date(Date.now() + 330 * 60_000 + offsetDays * 86_400_000);
+export function todayIst(offsetDays = 0, now = Date.now()) {
+  const d = new Date(now + 330 * 60_000 + offsetDays * 86_400_000);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Slots a visitor can still pick on `date`: the server needs at least 1 hour's notice, so on
+ * today's date earlier slots are dropped (and after ~6 PM none are left).
+ */
+export function availableSlots(date: string, now = Date.now()): string[] {
+  if (date !== todayIst(0, now)) return TIME_SLOTS;
+  return TIME_SLOTS.filter((t) => new Date(istToIso(date, t)).getTime() >= now + 60 * 60_000);
+}
+
+/** The first date (from today) that still has a bookable slot. */
+export const firstBookableDate = (now = Date.now()) => (availableSlots(todayIst(0, now), now).length ? todayIst(0, now) : todayIst(1, now));
+
+/** Monthly EMI for a home loan (reducing balance). */
+export function emi(principal: number, annualRatePct: number, years: number): number {
+  const n = Math.round(years * 12);
+  const r = annualRatePct / 12 / 100;
+  if (principal <= 0 || n <= 0) return 0;
+  if (r === 0) return principal / n;
+  return (principal * r * (1 + r) ** n) / ((1 + r) ** n - 1);
 }

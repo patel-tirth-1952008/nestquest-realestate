@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { CalendarDays, CircleCheck, Clock } from 'lucide-react';
@@ -7,14 +7,27 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage, fieldErrors, newIdempotencyKey } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import type { Appointment, Property } from '../lib/types';
-import { formatWhen, istToIso, slotLabel, TIME_SLOTS, todayIst } from '../lib/format';
+import { availableSlots, firstBookableDate, formatWhen, istToIso, slotLabel, todayIst } from '../lib/format';
 import { Input, Spinner, Textarea } from './ui';
 
 /** Book a site visit, as a guest or as the logged-in user (two API routes, one form). */
 export function BookingForm({ property }: { property: Property }) {
   const { user } = useAuth();
   const qc = useQueryClient();
-  const [form, setForm] = useState({ name: '', email: '', phone: user?.phone ?? '', date: todayIst(1), time: '11:00', message: '' });
+  const [form, setForm] = useState(() => {
+    const date = todayIst(1);
+    return { name: '', email: '', phone: user?.phone ?? '', date, time: '11:00', message: '' };
+  });
+  // Only slots the server will accept: at least 1 hour ahead (so on today's date, earlier slots go).
+  const minDate = firstBookableDate();
+  const slots = useMemo(() => availableSlots(form.date), [form.date]);
+  useEffect(() => {
+    if (slots.length && !slots.includes(form.time)) setForm((f) => ({ ...f, time: slots[0] }));
+  }, [slots, form.time]);
+  // The profile may arrive after the form first renders: fill the phone then, unless already typed.
+  useEffect(() => {
+    if (user?.phone) setForm((f) => (f.phone ? f : { ...f, phone: user.phone }));
+  }, [user?.phone]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ appointment: Appointment; cancelToken?: string } | null>(null);
@@ -56,6 +69,7 @@ export function BookingForm({ property }: { property: Property }) {
     if (!user && !/^\S+@\S+\.\S+$/.test(form.email)) local.email = 'Enter a valid email.';
     if (form.phone && !/^(\+91[\s-]?)?[6-9]\d{9}$/.test(form.phone.replace(/[\s-]/g, ''))) local.phone = 'Enter a valid 10-digit mobile number.';
     if (!form.date) local.date = 'Pick a date.';
+    else if (!slots.length) local.date = 'No more slots today. Please pick another date.';
     if (Object.keys(local).length) return setErrors(local);
 
     setBusy(true);
@@ -125,18 +139,16 @@ export function BookingForm({ property }: { property: Property }) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="label" htmlFor="bk-date"><CalendarDays className="mr-1 inline size-3.5" />Date</label>
-                <input id="bk-date" type="date" className="input" min={todayIst(0)} max={todayIst(59)} value={form.date} onChange={set('date')} aria-invalid={Boolean(errors.date)} required />
+                <input id="bk-date" type="date" className="input" min={minDate} max={todayIst(59)} value={form.date} onChange={set('date')} aria-invalid={Boolean(errors.date)} aria-describedby={errors.date ? 'bk-date-err' : undefined} required />
               </div>
               <div>
                 <label className="label" htmlFor="bk-time"><Clock className="mr-1 inline size-3.5" />Time (IST)</label>
-                <select id="bk-time" className="input" value={form.time} onChange={set('time')}>
-                  {TIME_SLOTS.map((t) => (
-                    <option key={t} value={t}>{slotLabel(t)}</option>
-                  ))}
+                <select id="bk-time" className="input" value={form.time} onChange={set('time')} disabled={!slots.length}>
+                  {slots.length ? slots.map((t) => <option key={t} value={t}>{slotLabel(t)}</option>) : <option>No slots left</option>}
                 </select>
               </div>
             </div>
-            {errors.date && <p className="-mt-2 text-xs font-medium text-rose-600">{errors.date}</p>}
+            {errors.date && <p id="bk-date-err" className="-mt-2 text-xs font-medium text-rose-600">{errors.date}</p>}
             <Textarea label="Message (optional)" rows={3} maxLength={1000} placeholder="Anything the owner should know?" value={form.message} onChange={set('message')} />
             <button type="submit" className="btn-primary w-full py-3" disabled={busy}>
               {busy ? <Spinner /> : <CalendarDays className="size-4" />} {busy ? 'Sending request…' : 'Request a visit'}

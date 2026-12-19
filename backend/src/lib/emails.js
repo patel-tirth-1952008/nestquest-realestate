@@ -78,3 +78,18 @@ export function statusChangedEmail(appt, property, status) {
     ),
   };
 }
+
+/** To the owner, when the visitor cancels (written for the owner, not a copy of the visitor's email). */
+export function ownerCancelledEmail(owner, appt, property) {
+  const when = formatWhen(appt.scheduledAt);
+  return {
+    to: owner.email,
+    subject: `Viewing cancelled by ${appt.name}: ${property.title}`,
+    text: `Hi ${owner.name},\n\n${appt.name} has cancelled their viewing of "${property.title}" on ${when}. The slot is free again.\n\nYour dashboard: ${config.siteUrl}/dashboard?tab=requests`,
+    html: layout(
+      'A viewing was cancelled',
+      `<p>Hi ${esc(owner.name)},</p><p><strong>${esc(appt.name)}</strong> has cancelled their viewing of <strong>${esc(property.title)}</strong> on <strong>${esc(when)}</strong>. The slot is free again.</p>`,
+      { url: `${config.siteUrl}/dashboard?tab=requests`, label: 'Open dashboard' },
+    ),
+  };
+}

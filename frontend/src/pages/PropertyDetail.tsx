@@ -1,28 +1,64 @@
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { motion } from 'motion/react';
-import { Bath, BedDouble, Building2, Check, ChevronRight, IndianRupee, MapPin, Pencil, Ruler, Sofa } from 'lucide-react';
+import { Bath, BedDouble, Building2, CalendarDays, Check, ChevronRight, IndianRupee, MapPin, Navigation, Pencil, Ruler, Share2, Sofa } from 'lucide-react';
+import { toast } from 'sonner';
 import { Seo } from '../components/Seo';
 import { Gallery } from '../components/Gallery';
 import { BookingForm } from '../components/BookingForm';
 import { PropertyCard } from '../components/PropertyCard';
+import { SaveButton } from '../components/SaveButton';
+import { EmiCalculator } from '../components/EmiCalculator';
 import { EmptyState, ErrorState, PageLoader } from '../components/ui';
 import { useProperty, useSimilar } from '../lib/queries';
 import { useAuth } from '../context/AuthContext';
 import { errorMessage, imageUrl, SITE_URL } from '../lib/api';
 import { amenityLabel, bhkLabel, formatArea, formatINR, formatPriceShort, FURNISHING_LABELS, TYPE_LABELS, timeAgo } from '../lib/format';
 import axios from 'axios';
+import type { Property } from '../lib/types';
+
+async function share(p: Property) {
+  const url = `${SITE_URL}/properties/${p.slug}`;
+  const text = `${p.title}, ${formatPriceShort(p.price)} in ${p.location.locality}, ${p.location.city}`;
+  try {
+    if (navigator.share) await navigator.share({ title: p.title, text, url });
+    else {
+      await navigator.clipboard.writeText(url);
+      toast.success('Link copied. Paste it into WhatsApp or anywhere.');
+    }
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') toast.error('Could not share this link.');
+  }
+}
+
+const mapsUrl = (p: Property) =>
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([p.location.address, p.location.locality, p.location.city, p.location.state, p.location.pincode].filter(Boolean).join(', '))}`;
 
 export default function PropertyDetail() {
   const { slug } = useParams();
   const { user } = useAuth();
   const { data: p, isLoading, isError, error, refetch } = useProperty(slug);
   const similar = useSimilar(p?.slug);
+  // The phone "Book a visit" bar hides while the booking form or the footer is on screen.
+  const [ctaHidden, setCtaHidden] = useState(false);
+  useEffect(() => {
+    const targets = [document.getElementById('book-visit'), document.querySelector('footer')].filter((el): el is HTMLElement => Boolean(el));
+    if (!targets.length || typeof IntersectionObserver === 'undefined') return;
+    const visible = new Set<Element>();
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) (e.isIntersecting ? visible.add(e.target) : visible.delete(e.target));
+      setCtaHidden(visible.size > 0);
+    });
+    targets.forEach((t) => io.observe(t));
+    return () => io.disconnect();
+  }, [p?.id]);
 
   if (isLoading) return <PageLoader />;
   if (isError || !p) {
     const missing = axios.isAxiosError(error) && error.response?.status === 404;
     return (
       <div className="container-page py-16">
+        <Seo title={missing ? 'Property not found' : 'Something went wrong'} noindex />
         {missing ? (
           <EmptyState title="This property is no longer listed" action={<Link to="/properties" className="btn-primary">Browse properties</Link>}>
             It may have been sold or removed by the owner.
@@ -46,7 +82,7 @@ export default function PropertyDetail() {
   const place = `${p.location.locality}, ${p.location.city}`;
 
   return (
-    <article className="container-page py-8">
+    <article className="container-page pt-8 pb-28 lg:pb-8">
       <Seo
         title={`${p.title} in ${place}`}
         description={`${bhkLabel(p.bedrooms, p.type)} for sale in ${place} at ${formatPriceShort(p.price)}. ${formatArea(p.areaSqft)}. ${p.description.slice(0, 120)}`}
@@ -56,12 +92,22 @@ export default function PropertyDetail() {
           '@context': 'https://schema.org',
           '@type': 'RealEstateListing',
           name: p.title,
+          description: p.description.slice(0, 300),
           url: `${SITE_URL}/properties/${p.slug}`,
           datePosted: p.createdAt,
           image: p.images.map((i) => imageUrl(i.url, 1200)),
-          offers: { '@type': 'Offer', price: p.price, priceCurrency: 'INR', availability: p.status === 'available' ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut' },
-          address: { '@type': 'PostalAddress', addressLocality: p.location.locality, addressRegion: p.location.state, postalCode: p.location.pincode, addressCountry: 'IN' },
-          floorSize: { '@type': 'QuantitativeValue', value: p.areaSqft, unitCode: 'FTK' },
+          offers: {
+            '@type': 'Offer',
+            price: p.price,
+            priceCurrency: 'INR',
+            availability: p.status === 'available' ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
+            itemOffered: {
+              '@type': p.type === 'apartment' || p.type === 'penthouse' ? 'Apartment' : p.type === 'plot' || p.type === 'commercial' ? 'Place' : 'SingleFamilyResidence',
+              name: p.title,
+              address: { '@type': 'PostalAddress', streetAddress: p.location.address || undefined, addressLocality: `${p.location.locality}, ${p.location.city}`, addressRegion: p.location.state, postalCode: p.location.pincode || undefined, addressCountry: 'IN' },
+              ...(p.type !== 'plot' && p.type !== 'commercial' ? { floorSize: { '@type': 'QuantitativeValue', value: p.areaSqft, unitCode: 'FTK' }, numberOfBedrooms: p.bedrooms || undefined, numberOfBathroomsTotal: p.bathrooms || undefined } : {}),
+            },
+          },
         }}
       />
 
@@ -92,15 +138,24 @@ export default function PropertyDetail() {
                 {p.location.address ? `${p.location.address}, ` : ''}
                 {place}, {p.location.state} {p.location.pincode}
               </p>
+              <a href={mapsUrl(p)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline">
+                <Navigation className="size-3.5" /> View on Google Maps
+              </a>
             </div>
-            <div className="text-right">
+            <div className="sm:text-right">
               <p className="font-display text-3xl font-extrabold text-emerald-800">{formatPriceShort(p.price)}</p>
               {p.pricePerSqft && <p className="text-sm text-slate-500">₹{p.pricePerSqft.toLocaleString('en-IN')} per sq ft</p>}
-              {isOwner && (
-                <Link to={`/properties/${p.id}/edit`} className="btn-secondary mt-3">
-                  <Pencil className="size-4" /> Edit listing
-                </Link>
-              )}
+              <div className="mt-3 flex flex-wrap gap-2 sm:justify-end">
+                {isOwner && (
+                  <Link to={`/properties/${p.id}/edit`} className="btn-secondary">
+                    <Pencil className="size-4" /> Edit
+                  </Link>
+                )}
+                {!isOwner && <SaveButton property={p} variant="button" />}
+                <button type="button" className="btn-secondary" onClick={() => share(p)}>
+                  <Share2 className="size-4" /> Share
+                </button>
+              </div>
             </div>
           </div>
 
@@ -137,6 +192,12 @@ export default function PropertyDetail() {
             </section>
           )}
 
+          {p.type !== 'commercial' && (
+            <div className="mt-10">
+              <EmiCalculator price={p.price} />
+            </div>
+          )}
+
           {p.owner && (
             <section className="card mt-10 flex items-center gap-4 p-5">
               <span className="grid size-12 place-items-center rounded-full bg-gradient-to-br from-emerald-600 to-emerald-800 text-lg font-bold text-white">{p.owner.name.charAt(0)}</span>
@@ -148,9 +209,10 @@ export default function PropertyDetail() {
           )}
         </div>
 
-        <aside>
+        <aside id="book-visit" className="scroll-mt-20">
           <div className="sticky top-24">
-            <BookingForm property={p} />
+            {/* key: a fresh form per listing (no "Request sent" carried over from another home) */}
+            <BookingForm key={p.id} property={p} />
           </div>
         </aside>
       </div>
@@ -162,6 +224,22 @@ export default function PropertyDetail() {
             {similar.data.map((s, i) => <PropertyCard key={s.id} property={s} index={i} />)}
           </div>
         </section>
+      )}
+      {/* Phones: the booking form is far below, so keep a way to reach it always in view. */}
+      {!isOwner && p.status === 'available' && (
+        <div aria-hidden={ctaHidden} className={`fixed inset-x-0 bottom-0 z-30 transition-transform duration-300 ${ctaHidden ? 'translate-y-full' : ''}`}>
+        <div className="border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgb(15_23_42/0.25)] backdrop-blur lg:hidden">
+          <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-display text-lg font-bold text-emerald-800">{formatPriceShort(p.price)}</p>
+              <p className="truncate text-xs text-slate-500">{place}</p>
+            </div>
+            <a href="#book-visit" tabIndex={ctaHidden ? -1 : undefined} className="btn-primary shrink-0" onClick={(e) => (e.preventDefault(), document.getElementById('book-visit')?.scrollIntoView({ behavior: 'smooth' }))}>
+              <CalendarDays className="size-4" /> Book a visit
+            </a>
+          </div>
+        </div>
+        </div>
       )}
     </article>
   );

@@ -7,6 +7,7 @@ export interface User {
   name: string;
   email: string;
   phone: string;
+  isDemo?: boolean;
   createdAt: string;
 }
 
@@ -31,6 +32,8 @@ export interface Property {
   location: { address: string; locality: string; city: string; state: string; pincode: string };
   images: PropertyImage[];
   status: 'available' | 'sold';
+  isDemo?: boolean;
+  version: number;
   ownerId: string | null;
   owner?: { id: string; name: string; memberSince: string };
   createdAt: string;
@@ -62,6 +65,7 @@ export interface Appointment {
   name: string;
   email?: string;
   phone?: string;
+  contactHidden?: boolean;
   message: string;
   scheduledAt: string;
   status: AppointmentStatus;

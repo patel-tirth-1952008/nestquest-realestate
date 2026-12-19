@@ -5,12 +5,25 @@ import { Bath, BedDouble, Building2, MapPin, Ruler } from 'lucide-react';
 import type { Property } from '../lib/types';
 import { formatArea, formatPriceShort, TYPE_LABELS } from '../lib/format';
 import { imageUrl } from '../lib/api';
+import { SaveButton } from './SaveButton';
 
-export function PropertyImg({ src, alt, width = 800, className }: { src?: string | null; alt: string; width?: number; className?: string }) {
+interface ImgProps {
+  src?: string | null;
+  alt: string;
+  /** Largest width this image is ever shown at, in CSS px (the srcset covers 0.5x to 2x of it). */
+  width?: number;
+  /** The real rendered width, e.g. "(min-width: 1024px) 33vw, 100vw": lets the browser pick a small file. */
+  sizes?: string;
+  /** For the page's main (LCP) image: load immediately at high priority. */
+  priority?: boolean;
+  className?: string;
+}
+
+export function PropertyImg({ src, alt, width = 800, sizes, priority, className }: ImgProps) {
   const [failed, setFailed] = useState(false);
   if (!src || failed)
     return (
-      <div className={`grid place-items-center bg-gradient-to-br from-emerald-50 to-slate-100 text-emerald-700/50 ${className ?? ''}`} aria-label={alt}>
+      <div role="img" className={`grid place-items-center bg-gradient-to-br from-emerald-50 to-slate-100 text-emerald-700/50 ${className ?? ''}`} aria-label={alt}>
         <Building2 className="size-10" />
       </div>
     );
@@ -18,9 +31,10 @@ export function PropertyImg({ src, alt, width = 800, className }: { src?: string
     <img
       src={imageUrl(src, width)}
       srcSet={`${imageUrl(src, Math.round(width / 2))} ${Math.round(width / 2)}w, ${imageUrl(src, width)} ${width}w, ${imageUrl(src, width * 2)} ${width * 2}w`}
-      sizes={`(max-width: 640px) 100vw, ${width}px`}
+      sizes={sizes ?? `(max-width: 640px) 100vw, ${width}px`}
       alt={alt}
-      loading="lazy"
+      loading={priority ? 'eager' : 'lazy'}
+      fetchPriority={priority ? 'high' : undefined}
       decoding="async"
       onError={() => setFailed(true)}
       className={className}
@@ -36,14 +50,14 @@ export function PropertyCard({ property, index = 0 }: { property: Property; inde
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: '-40px' }}
       transition={{ duration: 0.45, delay: Math.min(index, 8) * 0.05, ease: [0.22, 1, 0.36, 1] }}
-      className="group card overflow-hidden transition duration-300 hover:-translate-y-1 hover:shadow-lift"
+      className="group card relative overflow-hidden transition duration-300 hover:-translate-y-1 hover:shadow-lift"
     >
-      <Link to={`/properties/${p.slug}`} className="block focus:outline-none" aria-label={`${p.title}, ${formatPriceShort(p.price)}`}>
+      <Link to={`/properties/${p.slug}`} className="block rounded-2xl focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 focus-visible:outline-none" aria-label={`${p.title}, ${formatPriceShort(p.price)}`}>
         <div className="relative aspect-[4/3] overflow-hidden">
-          <PropertyImg src={p.images[0]?.url} alt={p.title} width={640} className="size-full object-cover transition duration-700 group-hover:scale-105" />
+          <PropertyImg src={p.images[0]?.url} alt={p.title} width={480} sizes="(min-width: 1280px) 25vw, (min-width: 640px) 50vw, 100vw" className="size-full object-cover transition duration-700 group-hover:scale-105" />
           <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950/60 to-transparent" />
           <span className="chip absolute top-3 left-3 bg-white/90 text-slate-800 backdrop-blur">{TYPE_LABELS[p.type]}</span>
-          {p.status === 'sold' && <span className="chip absolute top-3 right-3 bg-rose-600 text-white">Sold</span>}
+          {p.status === 'sold' && <span className="chip absolute top-3 right-14 bg-rose-600 text-white">Sold</span>}
           <p className="absolute bottom-3 left-4 font-display text-2xl font-bold text-white drop-shadow">{formatPriceShort(p.price)}</p>
           {p.pricePerSqft && <p className="absolute right-4 bottom-4 text-xs font-medium text-white/85">₹{p.pricePerSqft.toLocaleString('en-IN')}/sq ft</p>}
         </div>
@@ -72,6 +86,10 @@ export function PropertyCard({ property, index = 0 }: { property: Property; inde
           </div>
         </div>
       </Link>
+      {/* Outside the link: a button nested in a link is invalid HTML and confuses screen readers. */}
+      <div className="absolute top-3 right-3">
+        <SaveButton property={p} />
+      </div>
     </motion.article>
   );
 }

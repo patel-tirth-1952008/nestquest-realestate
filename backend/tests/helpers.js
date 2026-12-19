@@ -23,7 +23,8 @@ const { default: request } = await import('supertest');
 export { request };
 
 export async function startTestApp() {
-  const mem = await MongoMemoryServer.create();
+  // Generous start-up timeout: the first mongod launch on a cold Windows machine can be slow.
+  const mem = await MongoMemoryServer.create({ instance: { launchTimeout: 60_000 } });
   const { connectDb, disconnectDb } = await import('../src/db.js');
   await connectDb(mem.getUri(), 'nestquest-test');
   const { createApp } = await import('../src/app.js');

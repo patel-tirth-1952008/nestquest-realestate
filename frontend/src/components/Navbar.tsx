@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { LayoutDashboard, LogOut, Menu, Plus, Sparkles, X } from 'lucide-react';
 import clsx from 'clsx';
@@ -39,13 +39,15 @@ export function Navbar() {
       <nav className="container-page flex h-16 items-center justify-between gap-4" aria-label="Main">
         <Logo />
         <div className="hidden items-center gap-1 md:flex">
-          {links.map((l) => (
-            <NavLink
+          {links.map((l) => {
+            // Exact match on path + query: "Buy", "Villas" and "Plots" all live on /properties.
+            const active = l.to === location.pathname + location.search;
+            return (
+            <Link
               key={l.label}
               to={l.to}
-              className={({ isActive }) =>
-                clsx('rounded-lg px-3 py-2 text-sm font-medium transition hover:bg-slate-100 hover:text-slate-900', isActive && l.to === location.pathname + location.search ? 'text-emerald-700' : 'text-slate-600')
-              }
+              aria-current={active ? 'page' : undefined}
+              className={clsx('rounded-lg px-3 py-2 text-sm font-medium transition hover:bg-slate-100 hover:text-slate-900', active ? 'text-emerald-700' : 'text-slate-600')}
             >
               {l.label === 'AI Hub' ? (
                 <span className="inline-flex items-center gap-1">
@@ -54,8 +56,9 @@ export function Navbar() {
               ) : (
                 l.label
               )}
-            </NavLink>
-          ))}
+            </Link>
+            );
+          })}
         </div>
         <div className="hidden items-center gap-2 md:flex">
           {user ? (

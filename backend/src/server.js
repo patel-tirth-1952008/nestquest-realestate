@@ -2,15 +2,14 @@ import { pathToFileURL } from 'node:url';
 import config, { assertProductionConfig } from './config.js';
 import { createApp } from './app.js';
 import { connectDb, disconnectDb } from './db.js';
-import { Property } from './models/Property.js';
 
 export async function start({ mongoUri } = {}) {
   assertProductionConfig();
   await connectDb(mongoUri || config.mongoUri);
-  if (config.demoMode && (await Property.estimatedDocumentCount()) === 0) {
-    const { seed } = await import('./seed/seed.js');
-    await seed({ log: console.log });
-  }
+  const { backfill, seed } = await import('./seed/seed.js');
+  await backfill();
+  // Demo data is idempotent: missing demo users/listings are recreated on every boot.
+  if (config.demoMode) await seed({ log: console.log });
   const app = createApp();
   const server = app.listen(config.port, () => {
     console.log(`NestQuest API listening on http://localhost:${config.port} (${config.nodeEnv})`);
